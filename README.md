@@ -14,6 +14,7 @@
 
 [Скачать](https://github.com/zanozi4/yamusic-rs-mod/releases/latest) ·
 [Возможности](#возможности) ·
+[Отличия от yamusic-rs](#отличия-от-yamusic-rs) ·
 [Замеры](#замеры) ·
 [Какие системы](#какие-системы-поддерживаются) ·
 [Вопросы](#частые-вопросы) ·
@@ -54,6 +55,28 @@
 > использования сервиса. Проект предназначен для изучения и личного пользования: включайте
 > такие настройки только на свой страх и риск.
 
+## Отличия от yamusic-rs
+
+Форк сохраняет интерфейс и возможности оригинала и добавляет несколько настроек. Все они
+собраны в панели **«Дополнительные функции»** в левом навбаре, над профилем:
+
+- **Тексты песен.** Если Яндекс не отдал текст, клиент ищет синхронизированный текст в открытой
+  базе LRCLib и показывает его обычной кнопкой «Показать текст песни».
+- **Качество и скачивание.** Высокое качество по умолчанию и скачивание в FLAC, когда трек
+  доступен в lossless.
+- **Скрытие блоков.** Можно скрыть «Концерты» и «Книги и подкасты»; по умолчанию они скрыты.
+- **Автолайк.** Ставит «Мне нравится» каждому новому треку.
+- **Перенос лайков.** Вставьте публичную ссылку на плейлист — лайки поставятся всем его трекам.
+- **Discord.** В активности одно имя «Яндекс Музыка» и одна кнопка со ссылкой на трек;
+  переключатель перенесён в панель дополнительных функций.
+- **Меньше отвлечений.** Убраны плашка «Доступна версия…» и фоновый опрос обновлений — новую
+  версию можно проверить на странице релизов вручную.
+- **Расширенные настройки воспроизведения.** Отдельный переключатель, по умолчанию выключен.
+  Меняет параметры запросов к API и может нарушать правила использования сервиса, поэтому
+  включать его стоит только на свой страх и риск.
+
+Подробности для разработчиков — в [FORK_NOTES.md](FORK_NOTES.md).
+
 ## Возможности
 
 <img src="docs/lyrics.gif" width="100%" alt="Полноэкранный плеер RS: обложка слева, справа текст песни прокручивается вместе с треком">
@@ -72,7 +95,7 @@
   с «Свернуть».
 - Медиаклавиши клавиатуры работают, даже когда окно свёрнуто.
 - Статус «Слушает …» в Discord и переключатель «Меньше ИИ» для рекомендаций.
-- Обновление из приложения: когда выходит новая версия, сверху появляется кнопка «Обновить».
+- Обновление проверяется вручную на странице релизов: плашки «Доступна версия» в приложении нет.
 - Режим «Лёгкий» без анимаций для слабых компьютеров.
 
 ## Замеры
@@ -472,9 +495,22 @@ v1.1.5 with a set of additional features. Some of them are disabled by default a
 service's terms of use. The project is meant for study and personal use; enable such options at your
 own risk.
 
+**Fork changes.** All extras live under the **Additional features** button in the left navbar:
+
+- lyrics from the open LRCLib database when Yandex has none;
+- high quality by default and FLAC downloads where available;
+- hide Concerts and Books & Podcasts (hidden by default);
+- auto-like, and like every track from a public playlist link;
+- Discord activity under a single "Yandex Music" name;
+- no update banner or background check — releases are checked manually;
+- an advanced playback toggle, off by default, which changes API request parameters and may
+  violate the service's terms.
+
+See [FORK_NOTES.md](FORK_NOTES.md) for implementation details.
+
 - **Windows:** download `yamusic-rs.exe` from the [latest release](https://github.com/zanozi4/yamusic-rs-mod/releases/latest)
   and run it; there is no installer. Sign in with the code shown at [ya.ru/device](https://ya.ru/device).
-  The app updates itself from GitHub releases.
+  Updates are checked manually on the releases page.
 - **Linux (beta):** the release has a `.deb` (Debian, Ubuntu, Mint), an `.rpm` (Fedora, openSUSE)
   and an AppImage for everything else; a [`PKGBUILD`](packaging/aur/PKGBUILD) is available for Arch.
   Needs glibc 2.35 or newer. Sound goes through PipeWire, PulseAudio or ALSA, media keys and
