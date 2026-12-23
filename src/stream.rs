@@ -30,7 +30,7 @@ impl Buf {
     }
 
     /// Качает ответ в фоне. Если буфер больше никому не нужен (трек пропустили), загрузка
-    /// останавливается. `key` — AES-CTR из `downloadInfo` для зашифрованных ссылок.
+    /// останавливается. `key` — ключ расшифровки потока, если он задан.
     pub fn download(mut resp: reqwest::blocking::Response, key: Option<[u8; 16]>) -> Result<Arc<Buf>, String> {
         let mut ctr = match key {
             Some(k) => Some(crate::crypt::Ctr128::new(&k)?),

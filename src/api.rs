@@ -19,8 +19,7 @@ pub type Res<T> = Result<T, String>;
 /// Качество звука из настроек: 0 превосходное, 1 оптимальное, 2 экономичное.
 pub static QUALITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-/// Экспериментальный режим: альтернативный путь запроса файла и волны.
-/// По умолчанию выключен; включается в `config.json`: `"unlock_plus": true`.
+/// Экспериментальный режим воспроизведения. По умолчанию выключен.
 pub static UNLOCK_PLUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Автолайк: ставить «Мне нравится» каждому новому треку. Меню мода, без перезапуска.
@@ -241,8 +240,7 @@ pub struct Lyrics {
     pub writers: String,
 }
 
-/// Запись из открытой базы LRCLib. Это не текст Яндекса: он используется только как fallback,
-/// когда сервер не отдал свой текст для аккаунта без Плюса.
+/// Запись из открытой базы LRCLib. Используется как fallback, когда сервер не отдал свой текст.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct LrclibRecord {
@@ -286,7 +284,7 @@ pub struct Account {
     pub has_plus: bool,
 }
 
-/// Ссылка на файл. `key` — hex-ключ AES-CTR для `transports=encraw`, у обычных ссылок его нет.
+/// Ссылка на файл. `key` — ключ расшифровки потока, у обычных ссылок его нет.
 #[derive(Clone, Debug)]
 pub struct StreamInfo {
     pub url: String,
@@ -409,8 +407,8 @@ pub(crate) fn parse_track(v: &Value) -> Option<Track> {
         cover: v.get("coverUri").and_then(|c| c.as_str()).map(String::from),
         explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
             || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
-        // Без Плюса Яндекс прячет кнопку текста. С LRCLib она нужна даже когда сервер
-        // вернул `hasAvailable*Lyrics: false` — текст попробуем найти сами.
+        // С LRCLib кнопка текста нужна даже когда сервер вернул
+        // `hasAvailable*Lyrics: false` — текст попробуем найти сами.
         lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics") || (lrclib_lyrics() && music),
         color: hex_color(v.pointer("/derivedColors/average")),
         album_title: album.map(|a| str_of(a, "title")).unwrap_or_default(),
@@ -570,8 +568,7 @@ fn parse_batch(v: &Value, session: String) -> Res<Batch> {
     let mut only_promo = true;
     for it in v.get("sequence").and_then(|s| s.as_array()).into_iter().flatten() {
         let Some(raw) = it.get("track") else { continue };
-        // Яндекс подменяет рекомендацию рекламной «песней» без Плюса. Оригинальное приложение
-        // показывает её как трек; нам она не нужна ни в очереди, ни в фидбеке.
+        // Рекламные вставки в рекомендациях не добавляем в очередь и не отправляем в фидбек.
         if raw.get("title").and_then(|t| t.as_str()) == Some("Промокод Upgrade") {
             continue;
         }
@@ -586,7 +583,7 @@ fn parse_batch(v: &Value, session: String) -> Res<Batch> {
     }
     if tracks.is_empty() {
         return Err(if only_promo {
-            "Моя Волна больше не работает: сервер отдаёт только промокод. Похоже, на аккаунт наложен теневой бан — поможет новый аккаунт".into()
+            "волна вернула только рекламные записи — попробуйте обновить её позже".into()
         } else {
             "волна вернула пустой список".into()
         });
@@ -1061,9 +1058,8 @@ fn parse_lrc(text: &str) -> Vec<SyncLine> {
     out
 }
 
-/// Яндекс отвечает 200 и отдаёт подписанную ссылку даже без подписки, но содержимое там —
-/// плашка «Подключите подписку…» с фейковым таймкодом `[59:59.59]`. Это не текст песни:
-/// такой ответ должен уйти в fallback, а не показаться пользователю как синхронный текст.
+/// Сервер иногда отвечает 200 с короткой служебной плашкой вместо текста: такой ответ
+/// уходит в fallback, а не показывается пользователю как синхронный текст.
 fn yandex_paywall(text: &str) -> bool {
     let low = text.to_lowercase();
     const MARKS: [&str; 5] = [
@@ -1250,6 +1246,18 @@ fn short(s: &str) -> String {
     s.chars().take(200).collect()
 }
 
+/// При `X-Yandex-Music-Without-Invocation-Info: 1` сервер отдаёт тело напрямую, без
+/// обёртки `{"result": ...}`; с заголовком — в обёртке. Оба вида допустимы.
+fn unwrap_result(v: Value) -> Value {
+    v.get("result").cloned().unwrap_or(v)
+}
+
+/// Проверяет, что `downloadInfo` относится к запрошенному треку.
+fn download_info_is_track(di: &Value, track_id: &str) -> bool {
+    let got = str_of(di, "trackId");
+    got.is_empty() || got == track_id
+}
+
 impl Api {
     pub fn new(token: &str) -> Self {
         let http = Client::builder()
@@ -1285,8 +1293,7 @@ impl Api {
             .header("X-Yandex-Music-Without-Invocation-Info", "1")
     }
 
-    /// Запрос от имени десктопного плеера без device-заголовка: его наличие заставляет сервер
-    /// подменять ответ рекламой. `X-Yandex-Music-Frontend: new` — как у мода и оригинала.
+    /// Запрос от имени десктопного плеера без device-заголовка.
     fn player_req(&self, method: Method, path: &str) -> RequestBuilder {
         self.req_as(method, path, crate::client::desktop_client())
             .header("X-Yandex-Music-Frontend", "new")
@@ -1318,7 +1325,7 @@ impl Api {
         Ok((status, text))
     }
 
-    /// Запрос к API, возвращает поле `result`.
+    /// Запрос к API: возвращает `result`, а при ответе без invocationInfo — всё тело целиком.
     fn send(&self, rb: RequestBuilder) -> Res<Value> {
         let (status, text) = self.send_text(rb)?;
         let v: Value = serde_json::from_str(&text).map_err(|_| format!("HTTP {status}: {}", short(&text)))?;
@@ -1326,6 +1333,8 @@ impl Api {
             let msg = v
                 .pointer("/error/message")
                 .or_else(|| v.pointer("/error/name"))
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("name"))
                 .and_then(|m| m.as_str())
                 .unwrap_or("");
             if status.as_u16() == 401 || status.as_u16() == 403 {
@@ -1333,7 +1342,7 @@ impl Api {
             }
             return Err(format!("HTTP {status}: {msg}"));
         }
-        Ok(v.get("result").cloned().unwrap_or(Value::Null))
+        Ok(unwrap_result(v))
     }
 
     fn get(&self, path: &str, query: &[(&str, &str)]) -> Res<Value> {
@@ -1348,7 +1357,6 @@ impl Api {
         Ok(Account {
             uid,
             login: str_of(acc, "login"),
-            // Как в JS-моде: интерфейс не должен прятать функции только потому, что Плюса нет.
             has_plus: plus_unlock() || has_plus,
         })
     }
@@ -1386,7 +1394,7 @@ impl Api {
             return Err(format!("HTTP {status}: {}", short(&text)));
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        Ok(v.get("result").cloned().unwrap_or(v))
+        Ok(unwrap_result(v))
     }
 
     /// Трейлер исполнителя, альбома или плейлиста: заголовок и несколько треков.
@@ -2112,21 +2120,29 @@ impl Api {
         self.stream_info(track_id).map(|i| i.url)
     }
 
-    /// Ссылка на полный трек. Сначала спрашиваем десктопный `get-file-info` с ключом мода:
-    /// сервер иногда подменяет ответ рекламой, поэтому проверяем `downloadInfo.trackId`.
+    /// Ссылка на аудио: сначала десктопный `get-file-info`, затем запасные методы.
+    /// Проверяем, что `downloadInfo` относится к запрошенному треку.
     pub fn stream_info(&self, track_id: &str) -> Res<StreamInfo> {
+        let mut errors = Vec::new();
         if plus_unlock() {
             match self.file_info_player(track_id, "nq", DESKTOP_CODECS) {
                 Ok(info) => return Ok(info),
-                Err(e) => crate::config::log(format!("get-file-info {track_id}: {e}; пробуем обычные методы")),
+                Err(e) => {
+                    crate::config::log(format!("get-file-info {track_id}: {e}; пробуем обычные методы"));
+                    errors.push(e);
+                }
+            }
+            match self.file_info(track_id, "nq", "mp3,aac,he-aac") {
+                Ok((codec, url)) => return Ok(StreamInfo { url, key: None, codec }),
+                Err(e) => errors.push(format!("get-file-info (обычный): {e}")),
             }
         }
         match self.stream_url_legacy(track_id) {
             Ok(u) => Ok(StreamInfo::plain(u)),
-            Err(e1) => self
-                .file_info(track_id, "nq", "mp3,aac,he-aac")
-                .map(|(codec, url)| StreamInfo { url, key: None, codec })
-                .map_err(|e2| format!("download-info: {e1}; get-file-info: {e2}")),
+            Err(e) => {
+                errors.push(format!("download-info: {e}"));
+                Err(errors.join("; "))
+            }
         }
     }
 
@@ -2184,14 +2200,12 @@ let mp3 = || arr.iter().filter(|x| x.get("codec").and_then(|c| c.as_str()) == So
         Ok(format!("https://{host}/get-mp3/{hash}/{ts}{path}"))
     }
 
-    /// Десктопный `get-file-info`: подпись ключом плеера, все codecs и `transports=encraw`.
-    /// Ровно так оригинальный клиент получает полный файл; при подмене ответа повторяем запрос
-    /// до совпадения `downloadInfo.trackId`, как это делает мод.
+    /// Десктопный `get-file-info`: подпись ключом плеера и повтор до совпадения `downloadInfo.trackId`.
     fn file_info_player(&self, track_id: &str, quality: &str, codecs: &str) -> Res<StreamInfo> {
         let ts = now().as_secs().to_string();
         let transports = "encraw";
         let mut sg = sign_with(DESKTOP_SIGN_KEY, &format!("{ts}{track_id}{quality}{codecs}{transports}").replace(',', ""))?;
-        sg.pop(); // так же, как `.slice(0, -1)` в моде
+        sg.pop();
         let mut last = String::new();
         for attempt in 0..10 {
             if attempt > 0 {
@@ -2207,9 +2221,8 @@ let mp3 = || arr.iter().filter(|x| x.get("codec").and_then(|c| c.as_str()) == So
             ]);
             let v = self.send(rb)?;
             let di = v.get("downloadInfo").ok_or("нет downloadInfo")?;
-            let got = str_of(di, "trackId");
-            if got != track_id {
-                last = format!("сервер вернул трек {got} вместо {track_id}");
+            if !download_info_is_track(di, track_id) {
+                last = format!("сервер вернул трек {} вместо {track_id}", str_of(di, "trackId"));
                 crate::config::log(format!("get-file-info: {last}, попытка {}", attempt + 1));
                 continue;
             }
@@ -2227,30 +2240,41 @@ let mp3 = || arr.iter().filter(|x| x.get("codec").and_then(|c| c.as_str()) == So
         Err(format!("не удалось получить ссылку на трек: {last}"))
     }
 
-    /// Кодек и ссылка из get-file-info.
+    /// Кодек и ссылка из get-file-info; повторяем запрос, если `trackId` не совпал.
     fn file_info(&self, track_id: &str, quality: &str, codecs: &str) -> Res<(String, String)> {
         let ts = now().as_secs().to_string();
         let transports = "raw";
         let mut sg = sign(&format!("{ts}{track_id}{quality}{codecs}{transports}").replace(',', ""))?;
         sg.pop();
-        let v = self.get(
-            "/get-file-info",
-            &[
-                ("ts", ts.as_str()),
-                ("trackId", track_id),
-                ("quality", quality),
-                ("codecs", codecs),
-                ("transports", transports),
-                ("sign", sg.as_str()),
-            ],
-        )?;
-        let di = v.get("downloadInfo").ok_or("нет downloadInfo")?;
-        let url = di
-            .get("url")
-            .and_then(|u| u.as_str())
-            .or_else(|| di.get("urls")?.get(0)?.as_str())
-            .ok_or("нет url в downloadInfo")?;
-        Ok((str_of(di, "codec"), url.to_string()))
+        let mut last = String::new();
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            let v = self.get(
+                "/get-file-info",
+                &[
+                    ("ts", ts.as_str()),
+                    ("trackId", track_id),
+                    ("quality", quality),
+                    ("codecs", codecs),
+                    ("transports", transports),
+                    ("sign", sg.as_str()),
+                ],
+            )?;
+            let di = v.get("downloadInfo").ok_or("нет downloadInfo")?;
+            if !download_info_is_track(di, track_id) {
+                last = format!("сервер вернул трек {} вместо {track_id}", str_of(di, "trackId"));
+                continue;
+            }
+            let url = di
+                .get("url")
+                .and_then(|u| u.as_str())
+                .or_else(|| di.get("urls")?.get(0)?.as_str())
+                .ok_or("нет url в downloadInfo")?;
+            return Ok((str_of(di, "codec"), url.to_string()));
+        }
+        Err(format!("не удалось получить ссылку на трек: {last}"))
     }
 
     /// Обычная ссылка без ключа — обёртка для старых вызовов.
@@ -2258,7 +2282,7 @@ let mp3 = || arr.iter().filter(|x| x.get("codec").and_then(|c| c.as_str()) == So
         self.download_stream(&StreamInfo::plain(url.to_string()), path)
     }
 
-    /// Скачать файл потоком на диск и расшифровать `encraw`, если сервер дал ключ.
+    /// Скачать файл потоком на диск, расшифровав его при наличии ключа.
     pub fn download_stream(&self, info: &StreamInfo, path: &std::path::Path) -> Res<u64> {
         use std::io::{Read as _, Write as _};
         let key = crate::crypt::aes_key(info.key.as_deref())?;
@@ -2354,6 +2378,24 @@ mod tests {
         let l = api.lyrics("61693501").unwrap();
         println!("synced={} text={} source={}", l.synced.len(), l.text.len(), l.source);
         assert_eq!(l.source, "LRCLib");
+    }
+
+    #[test]
+    fn unwrap_result_handles_invocationless_responses() {
+        let plain = json!({"downloadInfo": {"trackId": "32957579", "url": "https://..."}});
+        assert_eq!(unwrap_result(plain.clone()), plain);
+        let wrapped = json!({"invocationInfo": {}, "result": plain.clone()});
+        assert_eq!(unwrap_result(wrapped), plain);
+        let arr = json!([{"codec": "mp3"}]);
+        assert_eq!(unwrap_result(arr.clone()), arr);
+    }
+
+    #[test]
+    fn download_info_checks_track_id() {
+        let ok = json!({"trackId": "32957579", "url": "https://..."});
+        assert!(download_info_is_track(&ok, "32957579"));
+        let other = json!({"trackId": "66666666", "url": "https://..."});
+        assert!(!download_info_is_track(&other, "32957579"));
     }
 
     #[test]

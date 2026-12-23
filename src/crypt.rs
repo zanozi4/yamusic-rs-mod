@@ -1,13 +1,9 @@
-//! Расшифровка зашифрованных ссылок `get-file-info`.
-//!
-//! Официальный десктопный клиент просит `transports=encraw`: сервер отдаёт AES-128-CTR с
-//! нулевым счётчиком, ключ приходит в `downloadInfo.key` шестнадцатеричной строкой. Web Crypto
-//! в оригинале делает ровно то же, что здесь — `AES-CTR`, `length: 128`, `counter: [0; 16]`.
+//! Потоковая расшифровка аудиоданных AES-128-CTR.
 
 use aes::cipher::{BlockCipherEncrypt, KeyInit};
 use aes::{Aes128, Block};
 
-/// Hex-ключ из `downloadInfo`. `None` — ссылка обычная, расшифровка не нужна.
+/// Hex-ключ расшифровки. `None` — расшифровка не нужна.
 pub fn aes_key(hex: Option<&str>) -> Result<Option<[u8; 16]>, String> {
     let Some(hex) = hex.map(str::trim).filter(|s| !s.is_empty()) else { return Ok(None) };
     if hex.len() != 32 {
@@ -64,7 +60,6 @@ mod tests {
 
     #[test]
     fn aes_ctr_zero_key_counter() {
-        // webcrypto.subtle.encrypt({name:"AES-CTR", counter:[0;16], length:128}, key=[0;16], zeros[32])
         let mut ctr = Ctr128::new(&[0u8; 16]).unwrap();
         let mut data = [0u8; 32];
         ctr.apply(&mut data);

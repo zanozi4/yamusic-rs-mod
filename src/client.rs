@@ -19,11 +19,9 @@ pub const OAUTH_BASE: &str = "https://oauth.yandex.ru";
 pub const MP3_SALT: &str = "XGRlBW9FXlekgbPrRHuSiA";
 /// Ключ подписи текстов песен и старых запросов get-file-info.
 pub const SIGN_KEY: &str = "p93jhgh689SBReK6ghtw62";
-/// Ключ подписи десктопного приложения для `get-file-info`; используется только
-/// при включённом экспериментальном режиме.
+/// Ключ подписи десктопного приложения для `get-file-info`.
 pub const DESKTOP_SIGN_KEY: &str = "kzqU4XhfCaY6B6JTHODeq5";
-/// Список кодеков десктопного приложения. Отдельные `nq`/`raw`-запросы сервер подменяет
-/// рекламой, а этот набор с `transports=encraw` возвращает запрошенный `trackId`.
+/// Список кодеков десктопного приложения.
 pub const DESKTOP_CODECS: &str = "flac,aac,he-aac,mp3,flac-mp4,aac-mp4,he-aac-mp4";
 
 /// Заголовок клиента для старых методов (стрим, лайки, очередь).

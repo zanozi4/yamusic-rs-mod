@@ -18,7 +18,7 @@ md-5 = "0.10"
 hmac = "0.12"
 sha2 = "0.10"
 base64 = "0.22"
-# AES-CTR для зашифрованных ссылок get-file-info (`transports=encraw`).
+# AES-CTR для потоковой расшифровки аудио.
 aes = "0.9"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 miniz_oxide = "0.8"
