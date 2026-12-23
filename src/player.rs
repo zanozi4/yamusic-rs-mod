@@ -6,7 +6,7 @@ use crate::api::{Account, Api, Batch, Res, Track, WaveSession, WAVE};
 use crate::config::log;
 use crate::eq::{Eq, EqParams};
 use crate::stream::{Buf, Reader};
-use rodio::{Decoder, OutputStream, Sink, Source as _};
+use rodio::{Decoder, OutputStream, Sink};
 use std::collections::{HashSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -273,10 +273,11 @@ fn default_output_name() -> Option<String> {
 
 /// Многоканальные выходы Windows (виртуальные 7.1 у гарнитур) искажают f32, а i32 играют чисто: cpal#892.
 #[cfg(windows)]
-fn open_surround() -> Option<(OutputStream, rodio::OutputStreamHandle)> {
+fn open_surround() -> Option<OutputStream> {
     use rodio::cpal::traits::HostTrait;
     use rodio::cpal::SampleFormat;
     use rodio::DeviceTrait;
+    use rodio::OutputStreamBuilder;
     let dev = rodio::cpal::default_host().default_output_device()?;
     let def = dev.default_output_config().ok()?;
     if def.channels() <= 2 || def.sample_format() == SampleFormat::I32 {
@@ -288,21 +289,26 @@ fn open_surround() -> Option<(OutputStream, rodio::OutputStreamHandle)> {
         .ok()?
         .find(|c| c.sample_format() == SampleFormat::I32 && c.channels() == def.channels() && c.min_sample_rate() <= rate && rate <= c.max_sample_rate())?
         .with_sample_rate(rate);
-    let out = OutputStream::try_from_device_config(&dev, cfg).ok()?;
+    let out = OutputStreamBuilder::default()
+        .with_device(dev)
+        .with_supported_config(&cfg)
+        .open_stream()
+        .ok()?;
     log(format!("аудиовыход: {} каналов, i32", def.channels()));
     Some(out)
 }
 
-/// Только выход по умолчанию: `try_default` при неудаче молча берёт любое другое устройство,
-/// и звук уходит, например, в неподключённый HDMI (#53).
-fn open_output() -> Result<(OutputStream, rodio::OutputStreamHandle), rodio::StreamError> {
+/// Только выход по умолчанию: при неудаче не переключаемся на другое устройство,
+/// чтобы звук не уходил, например, в неподключённый HDMI.
+fn open_output() -> Result<OutputStream, rodio::StreamError> {
     use rodio::cpal::traits::HostTrait;
+    use rodio::OutputStreamBuilder;
     #[cfg(windows)]
     if let Some(out) = open_surround() {
         return Ok(out);
     }
     let dev = rodio::cpal::default_host().default_output_device().ok_or(rodio::StreamError::NoDevice)?;
-    OutputStream::try_from_device(&dev)
+    OutputStreamBuilder::from_device(dev)?.open_stream()
 }
 
 #[cfg(windows)]
@@ -313,11 +319,23 @@ const NO_OUTPUT: &str = "Не открылся звуковой выход по 
 /// Сколько позиция может стоять на месте у играющего скачанного трека.
 const STALL_LIMIT: Duration = Duration::from_secs(3);
 
+fn decoder_from<R: std::io::Read + std::io::Seek + Send + Sync + 'static>(src: R, len: Option<u64>) -> Res<Decoder<R>> {
+    let mut builder = Decoder::builder().with_data(src);
+    if let Some(len) = len {
+        builder = builder.with_byte_len(len);
+    }
+    builder.build().map_err(|e| format!("не удалось декодировать: {e}"))
+}
+
+fn decoder(buf: &Arc<Buf>) -> Res<Decoder<Reader>> {
+    decoder_from(buf.reader(), buf.len())
+}
+
 fn load_track(api: &Api, t: &Track) -> Res<Audio> {
     let info = api.stream_info(&t.id)?;
     let key = crate::crypt::aes_key(info.key.as_deref())?;
     let buf = Buf::download(api.open(&info.url)?, key)?;
-    let dec = Decoder::new(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
+    let dec = decoder(&buf)?;
     Ok((buf, dec))
 }
 
@@ -495,16 +513,15 @@ impl Engine {
     fn ensure_audio(&mut self) -> bool {
         if self.audio.is_none() {
             match open_output() {
-                Ok((stream, handle)) => match Sink::try_new(&handle) {
-                    Ok(sink) => {
-                        self.audio = Some((stream, sink));
-                        #[cfg(windows)]
-                        {
-                            self.out_name = default_output_name();
-                        }
+                Ok(mut stream) => {
+                    stream.log_on_drop(false);
+                    let sink = Sink::connect_new(stream.mixer());
+                    self.audio = Some((stream, sink));
+                    #[cfg(windows)]
+                    {
+                        self.out_name = default_output_name();
                     }
-                    Err(e) => log(format!("sink: {e}")),
-                },
+                }
                 Err(e) => log(format!("audio device: {e}")),
             }
         }
@@ -593,8 +610,8 @@ impl Engine {
         if !self.ensure_audio() {
             return false;
         }
-        let Ok(src) = Decoder::new(buf.reader()) else { return false };
-        let src = Ahead::new(Eq::new(src.convert_samples::<f32>(), self.eq.clone()));
+        let Ok(src) = decoder(&buf) else { return false };
+        let src = Ahead::new(Eq::new(src, self.eq.clone()));
         let (vol, paused) = (self.gain(), self.paused);
         let Some(sink) = self.sink() else { return false };
         sink.pause();
@@ -911,8 +928,8 @@ impl Engine {
 
     fn replay(&mut self) -> bool {
         let Some(buf) = self.current_buf.clone() else { return false };
-        let Ok(src) = Decoder::new(buf.reader()) else { return false };
-        let src = Ahead::new(Eq::new(src.convert_samples::<f32>(), self.eq.clone()));
+        let Ok(src) = decoder(&buf) else { return false };
+        let src = Ahead::new(Eq::new(src, self.eq.clone()));
         if let Some(sink) = self.sink() {
             sink.append(src);
             sink.play();
@@ -1551,7 +1568,7 @@ impl Engine {
             self.sh().loading = false;
             return;
         }
-        let src = Ahead::new(Eq::new(src.convert_samples::<f32>(), self.eq.clone()));
+        let src = Ahead::new(Eq::new(src, self.eq.clone()));
         let vol = self.gain();
         let paused = self.paused;
         if let Some(sink) = self.sink() {

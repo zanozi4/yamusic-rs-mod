@@ -87,6 +87,11 @@ impl Buf {
         self.state.lock().unwrap().done
     }
 
+    /// Известная длина потока из Content-Length.
+    pub fn len(&self) -> Option<u64> {
+        self.state.lock().unwrap().len
+    }
+
     /// Ждёт, пока придёт больше `pos` байтов или загрузка закончится.
     fn wait_past(&self, pos: u64) -> io::Result<MutexGuard<'_, State>> {
         let mut st = self.state.lock().unwrap();
@@ -194,6 +199,9 @@ impl Seek for Reader {
             }
         };
         self.pos = pos.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "позиция до начала файла"))?;
+        if self.pos > 0 {
+            drop(self.buf.wait_past(self.pos)?);
+        }
         Ok(self.pos)
     }
 }

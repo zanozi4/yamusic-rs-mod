@@ -97,7 +97,7 @@ impl<S> Iterator for Ahead<S> {
 }
 
 impl<S: Source<Item = f32>> Source for Ahead<S> {
-    fn current_frame_len(&self) -> Option<usize> {
+    fn current_span_len(&self) -> Option<usize> {
         None
     }
 

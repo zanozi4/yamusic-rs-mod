@@ -22,23 +22,33 @@ pub fn aes_key(hex: Option<&str>) -> Result<Option<[u8; 16]>, String> {
 pub struct Ctr128 {
     cipher: Aes128,
     counter: [u8; 16],
+    block: Block,
+    /// Позиция в текущем 16-байтовом блоке ключевого потока; 16 — нужно вычислить следующий.
+    pos: usize,
 }
 
 impl Ctr128 {
     pub fn new(key: &[u8]) -> Result<Self, String> {
         let cipher = Aes128::new_from_slice(key).map_err(|e| format!("AES-128: {e}"))?;
-        Ok(Ctr128 { cipher, counter: [0u8; 16] })
+        Ok(Ctr128 { cipher, counter: [0u8; 16], block: Block::default(), pos: 16 })
     }
 
-    /// XOR куска с очередными блоками шифротекста. Для CTR шифрование и расшифровка одинаковы.
+    fn next_block(&mut self) {
+        self.block = Block::from_fn(|i| self.counter[i]);
+        self.cipher.encrypt_block(&mut self.block);
+        inc(&mut self.counter);
+        self.pos = 0;
+    }
+
+    /// XOR куска с очередными байтами шифротекста. Куски могут быть любой длины:
+    /// состояние блока сохраняется между вызовами. Для CTR шифрование и расшифровка одинаковы.
     pub fn apply(&mut self, data: &mut [u8]) {
-        for chunk in data.chunks_mut(16) {
-            let mut stream = Block::from_fn(|i| self.counter[i]);
-            self.cipher.encrypt_block(&mut stream);
-            for (b, k) in chunk.iter_mut().zip(stream.iter()) {
-                *b ^= k;
+        for b in data.iter_mut() {
+            if self.pos == 16 {
+                self.next_block();
             }
-            inc(&mut self.counter);
+            *b ^= self.block[self.pos];
+            self.pos += 1;
         }
     }
 }
@@ -65,6 +75,20 @@ mod tests {
         ctr.apply(&mut data);
         let got: String = data.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(got, "66e94bd4ef8a2c3b884cfa59ca342b2e58e2fccefa7e3061367f1d57a4e7455a");
+    }
+
+    #[test]
+    fn aes_ctr_arbitrary_chunks() {
+        let mut whole = Ctr128::new(&[0u8; 16]).unwrap();
+        let mut expected = [0u8; 64];
+        whole.apply(&mut expected);
+
+        let mut split = Ctr128::new(&[0u8; 16]).unwrap();
+        let mut got = [0u8; 64];
+        for (at, len) in [(0, 7), (7, 23), (30, 1), (31, 33)] {
+            split.apply(&mut got[at..at + len]);
+        }
+        assert_eq!(got, expected);
     }
 
     #[test]
