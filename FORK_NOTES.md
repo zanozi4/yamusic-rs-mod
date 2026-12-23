@@ -1,6 +1,7 @@
 # Заметки о форке
 
 Основа — [`SpolzerMod/yamusic-rs`](https://github.com/SpolzerMod/yamusic-rs) v1.2.2.
+Дата изменений: 24 декабря 2026 года.
 Отдельные решения по интерфейсу и плееру вдохновлены JS-модами
 [`HoleverGG/YandexMusicBetaMod`](https://github.com/HoleverGG/YandexMusicBetaMod) и
 [`Stephanzion/YandexMusicBetaMod`](https://github.com/Stephanzion/YandexMusicBetaMod),
