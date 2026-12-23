@@ -1,0 +1,239 @@
+// Панель «Yandex Music Mod»: кнопка над профилем открывает моды, портированные на Rust.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Field } from "widgets.slint";
+import { T, App } from "state.slint";
+import { SettingItem } from "account.slint";
+
+export component ModMenu inherits Rectangle {
+    // Клик вне панели закрывает меню.
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { App.mod-open = false; }
+    }
+
+    panel := Rectangle {
+        x: 0;
+        y: 0;
+        width: min(420px, root.width - 24px);
+        height: root.height;
+        background: Theme.background-color-primary-enabled-basic;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 2px;
+        drop-shadow-color: #00000044;
+        TouchArea { }
+
+        Flickable {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            content-height: list.y + list.preferred-height + 72px;
+
+            Image {
+                x: 20px;
+                y: 24px;
+                width: 30px;
+                height: 30px;
+                source: Theme.dark ? Icons.logo-mark-dark : Icons.logo-mark;
+            }
+            Text {
+                x: 60px;
+                y: 20px;
+                width: parent.width - 100px;
+                height: 36px;
+                text: "Yandex Music Mod";
+                vertical-alignment: center;
+                overflow: elide;
+                font-family: "YS Music Headline";
+                font-size: Theme.font-size-headline-xl;
+                font-weight: 700;
+                color: Theme.controls-color-primary-text-enabled-variant;
+            }
+            Image {
+                x: parent.width - 46px;
+                y: 24px;
+                width: 24px;
+                height: 24px;
+                source: Icons.id-close;
+                colorize: Theme.controls-color-primary-text-enabled;
+                close-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { App.mod-open = false; }
+                }
+            }
+            Text {
+                x: 20px;
+                y: 62px;
+                width: parent.width - 40px;
+                height: 20px;
+                text: T.t("Дополнительные функции") + " · v" + App.version;
+                overflow: elide;
+                font-size: 12px;
+                font-weight: 500;
+                color: Theme.controls-color-primary-text-enabled;
+            }
+
+            list := VerticalLayout {
+                x: 20px;
+                y: 100px;
+                width: parent.width - 40px;
+                spacing: 18px;
+                alignment: start;
+
+                Text {
+                    height: 24px;
+                    text: T.t("Музыка");
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                SettingItem {
+                    title: T.t("Расширенный режим");
+                    desc: T.t("Экспериментальные настройки воспроизведения");
+                    toggle: true;
+                    on: App.unlock-plus;
+                    clicked => { App.setting("unlock-plus"); }
+                }
+                SettingItem {
+                    title: T.t("Высокое качество");
+                    desc: T.t("Превосходное качество по умолчанию");
+                    toggle: true;
+                    on: App.quality == 0;
+                    clicked => { App.setting("auto-quality"); }
+                }
+                SettingItem {
+                    title: T.t("Автолайк");
+                    desc: T.t("Ставить «Мне нравится» каждому новому треку");
+                    toggle: true;
+                    on: App.auto-like;
+                    clicked => { App.setting("auto-like"); }
+                }
+                SettingItem {
+                    title: T.t("Тексты песен");
+                    desc: T.t("Синхронизированный текст из открытой базы LRCLib");
+                    toggle: true;
+                    on: App.lrclib-lyrics;
+                    clicked => { App.setting("lrclib-lyrics"); }
+                }
+
+                Text {
+                    height: 24px;
+                    text: T.t("Скачивание");
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                SettingItem {
+                    title: T.t("Скачивать FLAC");
+                    desc: T.t("Если трек доступен в lossless");
+                    toggle: true;
+                    on: App.download-flac;
+                    clicked => { App.setting("download-flac"); }
+                }
+                SettingItem {
+                    title: T.t("Папка загрузок");
+                    desc: App.download-dir;
+                    clicked => { App.setting("download-dir"); }
+                }
+
+                Text {
+                    height: 24px;
+                    text: T.t("Discord");
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                SettingItem {
+                    title: T.t("Статус в Discord");
+                    desc: App.discord-status != "" ? App.discord-status : T.t("Показывать, что вы слушаете");
+                    toggle: true;
+                    on: App.discord-on;
+                    clicked => { App.setting("discord"); }
+                }
+
+                Text {
+                    height: 24px;
+                    text: T.t("Перенести лайки из плейлиста");
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                Text {
+                    height: 36px;
+                    width: parent.width;
+                    text: T.t("Вставьте ссылку на плейлист — мод поставит лайки всем его трекам");
+                    overflow: elide;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+                Field {
+                    height: 40px;
+                    width: parent.width;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                    font-size: 15px;
+                    text <=> App.mod-playlist-url;
+                }
+                Text {
+                    height: 20px;
+                    width: parent.width;
+                    text: App.mod-task-status;
+                    overflow: elide;
+                    font-size: 12px;
+                    font-weight: 500;
+                    color: Theme.controls-color-primary-text-enabled;
+                }
+                Rectangle {
+                    height: 36px;
+                    width: parent.width;
+                    border-radius: self.height / 2;
+                    background: like-ta.pressed ? Theme.controls-color-primary-default-pressed
+                        : like-ta.has-hover ? Theme.controls-color-primary-default-hovered
+                        : Theme.controls-color-primary-default-enabled;
+                    Text {
+                        width: parent.width;
+                        height: parent.height;
+                        text: T.t("Перенести лайки");
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        color: Theme.controls-color-primary-on-default-enabled;
+                        font-size: Theme.font-size-label-m;
+                        font-weight: 500;
+                    }
+                    like-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { App.mod-likes(); }
+                    }
+                }
+
+                Text {
+                    height: 24px;
+                    text: T.t("Интерфейс");
+                    vertical-alignment: center;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
+                }
+                SettingItem {
+                    title: T.t("Скрыть «Концерты»");
+                    desc: T.t("Убрать кнопку из левого меню");
+                    toggle: true;
+                    on: App.hide-nav-concerts;
+                    clicked => { App.setting("nav-concerts"); }
+                }
+                SettingItem {
+                    title: T.t("Скрыть «Книги и подкасты»");
+                    desc: T.t("Убрать кнопку из левого меню");
+                    toggle: true;
+                    on: App.hide-nav-nonmusic;
+                    clicked => { App.setting("nav-nonmusic"); }
+                }
+            }
+        }
+    }
+}

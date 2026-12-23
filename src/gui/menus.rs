@@ -557,7 +557,7 @@ impl Ctx {
             "dislike" => {
                 self.player.send(Cmd::DislikeTrack(t, Some(Box::new(move |track, added, result| {
                     let Some(net) = net.filter(|_| result.is_ok()) else { return };
-                    if added { net.dislike_saved(track) } else { net.forget("dislikes") }
+                    net.dislike_saved(track, added);
                 }))));
             }
             "lyrics" if self.ui().global::<App>().get_classic() => self.open_lyrics(t),

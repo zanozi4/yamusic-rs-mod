@@ -227,7 +227,7 @@ export component AccountMenu inherits Rectangle {
 }
 
 // Пункт настроек: заголовок 16/700, подпись 12/500, справа переключатель или стрелка.
-component SettingItem inherits Rectangle {
+export component SettingItem inherits Rectangle {
     in property <string> title;
     in property <string> desc;
     in property <bool> toggle;
@@ -604,57 +604,12 @@ export component SettingsPage inherits Rectangle {
                 on: App.less-ai;
                 clicked => { App.setting("less-ai"); }
             }
-            VerticalLayout {
-                spacing: 8px;
-                SettingItem {
-                    title: T.t("Статус в Discord");
-                    desc: App.discord-on && App.discord-status != "" ? App.discord-status : T.t("Показывать в профиле Discord, что вы слушаете");
-                    toggle: true;
-                    on: App.discord-on;
-                    clicked => { App.setting("discord"); }
-                }
-                // Частая причина «у меня видно, у друзей нет» — выключенная настройка Discord,
-                // а не приложение: подсказываем, где её включить.
-                if App.discord-on: Label {
-                    text: T.t("Если статус не видят другие, включите «Делиться активностью» в настройках Discord");
-                    wrap: word-wrap;
-                    font-size: 12px;
-                    font-weight: 500;
-                    color: Theme.controls-color-primary-text-enabled;
-                }
-            }
             SettingItem {
                 title: App.linux ? T.t("Запускать вместе с системой") : T.t("Запускать вместе с Windows");
                 desc: App.linux ? T.t("Приложение откроется при входе в систему") : T.t("Приложение откроется в трее, без окна");
                 toggle: true;
                 on: App.autostart;
                 clicked => { App.setting("autostart"); }
-            }
-            SettingItem {
-                title: T.t("Проверять обновления");
-                desc: T.t("Раз в полчаса спрашивать GitHub, нет ли новой версии");
-                toggle: true;
-                on: App.check-updates;
-                clicked => { App.setting("check-updates"); }
-            }
-            if App.update-install-supported: SettingItem {
-                title: T.t("Только уведомлять об обновлениях");
-                desc: T.t("Открывать страницу релиза для ручной установки");
-                toggle: true;
-                on: App.update-notify-only;
-                clicked => { App.setting("update-notify-only"); }
-            }
-            // Пункт трея оригинала (`desktop.check-for-updates`) с итогом проверки: иначе ошибку
-            // GitHub видно только в журнале (#128).
-            SettingItem {
-                title: T.t("Проверить обновления");
-                desc: App.update-status;
-                clicked => { App.setting("update-check"); }
-            }
-            if App.update-failed: SettingItem {
-                title: T.t("Открыть страницу релизов");
-                desc: T.t("Скачать новую версию вручную");
-                clicked => { App.setting("releases"); }
             }
             SettingItem {
                 title: T.t("Выйти из аккаунта");

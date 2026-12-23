@@ -104,7 +104,7 @@ export component Navbar inherits TouchArea {
         x: 0;
         y: nav-links.y + nav-links.height + 24px;
         width: parent.width;
-        height: max(0px, parent.height - self.y - 92px);
+        height: max(0px, parent.height - self.y - 124px);
         content-height: App.pins.length * 56px;
         for pin[i] in App.pins: Rectangle {
             x: 6px;
@@ -171,6 +171,41 @@ export component Navbar inherits TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => { App.open-pin-menu(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
             }
+        }
+    }
+
+    // Кнопка дополнительных функций — над профилем.
+    Rectangle {
+        x: 15px;
+        y: parent.height - 111px;
+        width: c ? 42px : parent.width - 30px;
+        height: 40px;
+        border-radius: 20px;
+        border-width: 1px;
+        border-color: Theme.controls-color-secondary-outline-enabled-stroke;
+        background: mod-ta.has-hover ? Theme.controls-color-secondary-default-hovered
+            : Theme.controls-color-secondary-default-enabled;
+        animate background { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        Icon {
+            x: c ? 9px : 12px;
+            y: 10px;
+            size: 20px;
+            source: Theme.dark ? Icons.logo-mark-dark : Icons.logo-mark;
+            colorize: Theme.controls-color-primary-text-enabled-variant;
+        }
+        if !c: Text {
+            x: 40px;
+            width: parent.width - self.x - 12px;
+            text: "Yandex Music Mod";
+            overflow: elide;
+            vertical-alignment: center;
+            font-size: Theme.font-size-label-m;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+        mod-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.mod-open = !App.mod-open; }
         }
     }
 

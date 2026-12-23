@@ -66,7 +66,8 @@ impl Buf {
 
     /// Качает ответ в фоне. Если соединение оборвалось, `reopen` открывает файл заново с нужного
     /// байта. Если буфер больше никому не нужен (трек пропустили), загрузка останавливается.
-    pub fn download<F>(mut resp: Response, mut reopen: F) -> Result<Arc<Buf>, String>
+    /// `key` — ключ расшифровки потока, если он задан.
+    pub fn download<F>(mut resp: Response, key: Option<[u8; 16]>, mut reopen: F) -> Result<Arc<Buf>, String>
     where
         F: FnMut(u64) -> Result<Response, String> + Send + 'static,
     {
@@ -96,7 +97,18 @@ impl Buf {
                     }
                 });
                 let res = match read {
-                    Ok(n) => write_at(&b.file, &chunk[..n], have).map(|()| n).map_err(|e| format!("временный файл: {e}")),
+                    Ok(n) => {
+                        // Ключевой поток привязан к позиции в файле: при переподключении и
+                        // произвольном размере куска расшифровка остаётся непрерывной.
+                        if n > 0 {
+                            if let Some(k) = &key {
+                                if let Ok(mut ctr) = crate::crypt::Ctr128::at(k, have) {
+                                    ctr.apply(&mut chunk[..n]);
+                                }
+                            }
+                        }
+                        write_at(&b.file, &chunk[..n], have).map(|()| n).map_err(|e| format!("временный файл: {e}"))
+                    }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
                         crate::config::log(format!("загрузка оборвалась на {have} байте: {}", crate::config::chain(&e)));
@@ -315,6 +327,9 @@ impl Seek for Reader {
             }
         };
         self.pos = pos.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "позиция до начала файла"))?;
+        if self.pos > 0 {
+            drop(self.buf.wait_past(self.pos)?);
+        }
         Ok(self.pos)
     }
 }
@@ -354,7 +369,7 @@ mod tests {
             reqwest::blocking::Client::builder().no_proxy().build().unwrap().get(format!("http://{addr}")).send().unwrap()
         }
         let mut late_tag = [("2-3/6", "v1", "cd"), ("4-5/6", "v2", "NO"), ("4-5/*", "v1", "ef")].into_iter();
-        let buf = Buf::download(segment("0-1/6", "", "ab"), move |_| {
+        let buf = Buf::download(segment("0-1/6", "", "ab"), None, move |_| {
             let (range, etag, bytes) = late_tag.next().unwrap();
             Ok(segment(range, etag, bytes))
         }).unwrap();
@@ -363,7 +378,7 @@ mod tests {
         assert_eq!(all, b"abcdef");
 
         let mut replies = [("2-4/6", "v1", "BAD"), ("3-5/7", "v1", "BAD"), ("3-5/6", "v2", "BAD"), ("3-5/6", "v1", "def")].into_iter();
-        let buf = Buf::download(segment("0-2/6", "v1", "abc"), move |from| {
+        let buf = Buf::download(segment("0-2/6", "v1", "abc"), None, move |from| {
             assert_eq!(from, 3);
             let (range, etag, bytes) = replies.next().unwrap();
             Ok(segment(range, etag, bytes))

@@ -9,7 +9,7 @@ RS хранит токен вашего аккаунта Яндекса и са�
 ## Как сообщить
 
 Не в публичный issue и не в обсуждения, а через
-[Security → Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new).
+[Security → Report a vulnerability](https://github.com/zanozi4/yamusic-rs-mod/security/advisories/new).
 Отчёт видят только владельцы репозитория, обсуждение и исправление идут там же.
 
 Что написать:
@@ -49,7 +49,7 @@ CVE. Пока исправление не вышло, не рассказыва�
 ## Что не считается
 
 - Ошибки и изменения в API Яндекса, падения приложения и расхождения с оригиналом. Это обычные баги,
-  о них пишите в [issues](https://github.com/SpolzerMod/yamusic-rs/issues).
+  о них пишите в [issues](https://github.com/zanozi4/yamusic-rs-mod/issues).
 - Атаки, для которых у злоумышленника уже есть доступ к вашей разблокированной учётной записи, права
   администратора или root.
 - Отсутствие цифровой подписи у exe: подлинность проверяется по SHA-256 и логу сборки, как описано
@@ -76,7 +76,7 @@ CVE. Пока исправление не вышло, не рассказыва�
 ## In English
 
 Please report security issues privately via
-[Report a vulnerability](https://github.com/SpolzerMod/yamusic-rs/security/advisories/new), never in public
+[Report a vulnerability](https://github.com/zanozi4/yamusic-rs-mod/security/advisories/new), never in public
 issues or discussions. Include what happens, how to reproduce it, the RS version and your OS, but not your
 token. Only the latest release gets fixes. Confirmed issues are fixed in a private advisory, shipped as a new
 release and then disclosed with credit to the reporter.

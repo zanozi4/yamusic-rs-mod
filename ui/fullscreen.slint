@@ -356,26 +356,20 @@ component LyricRow inherits Rectangle {
     // Прозрачность через цвет текста: opacity на элементе с детьми рисуется отдельным
     // слоем во всю область отрисовки, и в программном Skia каждая строка стоит кадр.
     property <float> alpha: shade;
-    animate alpha { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
+    animate alpha { duration: App.motion ? 450ms : 0ms; }
     property <float> grow: active ? 1 : 0;
-    animate grow { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
-    Rectangle {
+    animate grow { duration: App.motion ? 450ms : 0ms; }
+    label := Label {
+        transform-scale: 1 + round(root.grow * 8) * 0.025;
         x: parent.width * 0.1;
         width: parent.width * 0.8;
-        height: label.preferred-height;
-        transform-scale: 1 + root.grow * 0.2;
-        label := Label {
-            // Масштабируем кэш снаружи, чтобы промежуточные размеры не создавали новые глифы.
-            cache-rendering-hint: App.motion && root.grow > 0 && root.grow < 1;
-            width: parent.width;
-            text: root.text;
-            wrap: word-wrap;
-            horizontal-alignment: center;
-            font-family: "YS Music Headline";
-            font-size: root.font-size;
-            font-weight: 700;
-            color: #e6e6e6.with-alpha(root.alpha * root.fade);
-        }
+        text: root.text;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        font-family: "YS Music Headline";
+        font-size: root.font-size;
+        font-weight: 700;
+        color: #e6e6e6.with-alpha(root.alpha * root.fade);
     }
     TouchArea {
         enabled: root.clickable;

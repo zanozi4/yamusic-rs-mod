@@ -1,4 +1,4 @@
-//! Окно и оболочка десктопа: масштаб, перерисовка, геометрия, трей, обновления и ассеты.
+//! Окно и оболочка десктопа: масштаб, перерисовка, геометрия, трей и ассеты.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -16,7 +16,7 @@ use crate::platform;
 use crate::platform::sys;
 use crate::sprites::Sprite;
 
-use super::{keys, wheel, with_ctx, App, AppWindow, CTX, Icons};
+use super::{keys, wheel, with_ctx, App, AppWindow, Icons};
 use super::modals::SUPPORT_CHAT;
 #[cfg(windows)]
 use super::Theme;
@@ -340,70 +340,27 @@ pub(super) fn retry_assets(ui: &AppWindow) {
 }
 
 thread_local! {
-    /// Найденный новый релиз — для кнопки «Обновить».
+    /// Найденный новый релиз — для кнопок плашки обновления.
     static UPDATE: RefCell<Option<yamusic_core::update::Release>> = const { RefCell::new(None) };
 }
 
-pub(super) fn clear_update() {
-    UPDATE.with(|u| *u.borrow_mut() = None);
-}
-
-/// Спросить GitHub (долго, звать из фонового потока) и показать итог: новый релиз — тост
-/// «Доступна версия …», в настройках под «Проверить обновления» — что вышло и когда (#128).
-fn check_updates(weak: &slint::Weak<AppWindow>) {
-    let res = yamusic_core::update::check(crate::platform::update::APP);
-    if let Err(e) = &res {
-        log(format!("обновления: {e}"));
-    }
-    let _ = weak.upgrade_in_event_loop(move |ui| {
-        let app = ui.global::<App>();
-        let time = chrono::Local::now().format("%H:%M");
-        app.set_update_failed(res.is_err());
-        let status = match res {
-            Ok(Some(r)) => {
-                app.set_update_can_install(cfg!(windows) && r.exe.is_some());
-                app.set_update_version(r.version.clone().into());
-                let status = format!("Проверено в {time}: доступна версия {}", r.version);
-                UPDATE.with(|u| *u.borrow_mut() = Some(r));
-                status
-            }
-            Ok(None) => format!("Проверено в {time}: новых версий нет"),
-            Err(e) => format!("Ошибка в {time}: {e}"),
-        };
-        app.set_update_status(status.into());
-    });
-}
-
-
-/// «Проверить обновления» в настройках и в трее: спросить сейчас, даже если фоновая проверка
-/// выключена. У оригинала пункт трея (`desktop.check-for-updates`) так же зовёт `updater.check()`.
-pub(super) fn check_updates_now(ui: &AppWindow) {
-    static BUSY: AtomicBool = AtomicBool::new(false);
-    if BUSY.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    ui.global::<App>().set_update_status("Проверяем…".into());
-    let weak = ui.as_weak();
-    std::thread::spawn(move || {
-        check_updates(&weak);
-        BUSY.store(false, Ordering::Relaxed);
-    });
-}
-
-/// Проверка обновлений в фоне (первая — через 10 с после запуска) и кнопка «Обновить» в тосте.
+/// Один запрос к релизам нашего репозитория при запуске, без фонового опроса.
 pub(super) fn start_updates(ui: &AppWindow) {
     let weak = ui.as_weak();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(10));
-        loop {
-            if !yamusic_core::update::ENABLED.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_secs(60));
-                continue;
-            }
-            check_updates(&weak);
-            // После отказа по лимиту запросов — когда разрешит GitHub, а не через полчаса.
-            std::thread::sleep(yamusic_core::update::next_check());
+        std::thread::sleep(Duration::from_secs(3));
+        let res = yamusic_core::update::check(crate::platform::update::APP);
+        if let Err(e) = &res {
+            log(format!("обновления: {e}"));
         }
+        let _ = weak.upgrade_in_event_loop(move |ui| {
+            if let Ok(Some(r)) = res {
+                let app = ui.global::<App>();
+                app.set_update_can_install(cfg!(windows) && r.exe.is_some());
+                app.set_update_version(r.version.clone().into());
+                UPDATE.with(|u| *u.borrow_mut() = Some(r));
+            }
+        });
     });
     ui.global::<App>().on_update_changes(|| {
         if let Some(r) = UPDATE.with(|u| u.borrow().clone()) {
@@ -412,10 +369,7 @@ pub(super) fn start_updates(ui: &AppWindow) {
     });
     ui.global::<App>().on_update_install(|| {
         let Some(r) = UPDATE.with(|u| u.borrow().clone()) else { return };
-        let notify_only = CTX.with(|c| {
-            c.borrow().as_ref().is_some_and(|c| c.st.borrow().cfg.update_notify_only)
-        });
-        if notify_only || !cfg!(windows) || r.exe.is_none() {
+        if !cfg!(windows) || r.exe.is_none() {
             sys::open_url(&r.page);
             return;
         }
@@ -672,7 +626,6 @@ fn install_tray(ui: &AppWindow, player: &Player) {
                 Event::PlayPause => ui.global::<App>().invoke_play_pause(),
                 Event::Prev => p.send(Cmd::Prev),
                 Event::Next => p.send(Cmd::Next),
-                Event::Updates => check_updates_now(&ui),
                 Event::Terms => sys::open_url("https://yandex.ru/legal/music_mobile_agreement/"),
                 Event::Recommendations => sys::open_url("https://music.yandex.ru/legal/recommendations/ru/#music"),
                 Event::Support => sys::open_url(SUPPORT_CHAT),

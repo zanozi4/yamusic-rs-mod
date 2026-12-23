@@ -35,24 +35,25 @@ export global App {
     // Значок на месте обложки (тосты повтора и перемешивания); приглушён, когда режим выключен.
     in property <image> toast-icon;
     in property <bool> toast-icon-unset;
-    // Новая версия на GitHub (src/update.rs): пусто — обновлений нет.
+    // Новая версия на GitHub (проверка один раз при запуске): пусто — обновлений нет.
     in property <string> update-version;
     // Установщик скачивается.
     in property <bool> update-busy;
-    in property <bool> update-install-supported;
     in property <bool> update-can-install;
-    in property <bool> update-notify-only;
     callback update-install();
-    // «Что изменилось»: сравнение запущенной и новой версии на GitHub.
+    // «Что изменилось»: страница релиза на GitHub.
     callback update-changes();
-    // «Проверять обновления» в настройках.
-    in property <bool> check-updates: true;
-    // Итог последней проверки обновлений для настроек: пусто — ещё не проверяли.
-    in property <string> update-status;
-    // Проверка не удалась: в настройках ссылка на страницу релизов.
-    in property <bool> update-failed;
     // «Треки 18+» в меню профиля.
     in property <bool> allow-explicit: true;
+    // Меню мода: кнопка над профилем и её переключатели.
+    in-out property <bool> mod-open;
+    in property <bool> unlock-plus;
+    in property <bool> auto-like;
+    in property <bool> lrclib-lyrics: true;
+    in property <bool> auto-quality;
+    in-out property <string> mod-playlist-url;
+    in-out property <string> mod-task-status;
+    callback mod-likes();
     // Подсказка у значка «!»: текст дисклеймера рядом с курсором.
     in property <string> hint-text: "Возрастное ограничение 18+";
     in-out property <bool> hint-open;
@@ -215,6 +216,8 @@ export global App {
     in property <image> likes-cover;
     in property <[TrackItem]> likes-preview;
     in property <int> likes-current: -1;
+    in property <[TrackItem]> dislikes-preview;
+    in property <int> dislikes-current: -1;
     in property <image> stash-cover;
     in property <[TrackItem]> stash-tracks;
     in property <int> stash-current: -1;
@@ -597,6 +600,8 @@ export global App {
     callback create-playlist();
     callback play-likes-preview(int);
     callback like-preview(int);
+    callback play-dislikes-preview(int);
+    callback dislike-preview(int);
     callback open-stash();
     callback play-stash(int);
     callback like-stash(int);

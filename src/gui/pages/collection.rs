@@ -208,6 +208,11 @@ impl Ctx {
         for (i, t) in c.likes_preview.iter().enumerate() {
             self.load_cover(&preview, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
         }
+        let dislikes = Rc::new(VecModel::from(c.dislikes_preview.iter().map(|t| self.track_item(t)).collect::<Vec<_>>()));
+        app.set_dislikes_preview(ModelRc::from(dislikes.clone()));
+        for (i, t) in c.dislikes_preview.iter().enumerate() {
+            self.load_cover(&dislikes, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
+        }
         let stash_tracks = c.stash.as_ref().map(|b| &b.tracks[..b.tracks.len().min(8)]).unwrap_or_default();
         let stash = Rc::new(VecModel::from(stash_tracks.iter().map(|t| self.track_item(t)).collect::<Vec<_>>()));
         app.set_stash_tracks(ModelRc::from(stash.clone()));
@@ -250,7 +255,11 @@ impl Ctx {
             let data = self.st.borrow().collection.shown.clone()?;
             let Data::Collection(c) = &*data else { return None };
             let id = &s.track.as_ref()?.id;
-            Some((c.likes_preview.iter().position(|x| x.id == *id), c.stash.as_ref().and_then(|b| b.tracks.iter().position(|x| x.id == *id))))
+            Some((
+                c.likes_preview.iter().position(|x| x.id == *id),
+                c.dislikes_preview.iter().position(|x| x.id == *id),
+                c.stash.as_ref().and_then(|b| b.tracks.iter().position(|x| x.id == *id)),
+            ))
         })();
         let room = (|| {
             let Source::Seed { station, .. } = &s.source else { return None };
@@ -260,8 +269,9 @@ impl Ctx {
         })();
         let ui = self.ui();
         let app = ui.global::<App>();
-        app.set_likes_current(cur.and_then(|(l, _)| l).map(|i| i as i32).unwrap_or(-1));
-        app.set_stash_current(cur.and_then(|(_, s)| s).map(|i| i as i32).unwrap_or(-1));
+        app.set_likes_current(cur.as_ref().and_then(|(l, _, _)| *l).map(|i| i as i32).unwrap_or(-1));
+        app.set_dislikes_current(cur.as_ref().and_then(|(_, d, _)| *d).map(|i| i as i32).unwrap_or(-1));
+        app.set_stash_current(cur.and_then(|(_, _, s)| s).map(|i| i as i32).unwrap_or(-1));
         app.set_vibe_room_current(room.map(|i| i as i32).unwrap_or(-1));
     }
 
@@ -543,6 +553,29 @@ pub(super) fn bind(app: &App) {
             let Some(data) = c.collection() else { return };
             let Data::Collection(col) = &*data else { return };
             if let Some(t) = col.likes_preview.get(i as usize).cloned() {
+                c.like(t);
+            }
+        })
+    });
+    app.on_play_dislikes_preview(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            let Some(t) = col.dislikes_preview.get(i as usize).cloned() else { return };
+            let full = c.st.borrow().net.as_ref().and_then(|n| n.get("dislikes")).and_then(|r| r.ok());
+            let tracks = match full.as_deref() {
+                Some(Data::List(l)) => l.tracks.clone(),
+                _ => col.dislikes_preview.clone(),
+            };
+            let start = tracks.iter().position(|x| x.id == t.id).unwrap_or(0);
+            c.play_tracks(tracks, start, ListKind::Tracks, "dislikes", &crate::i18n::tr("Мои дизлайки"));
+        })
+    });
+    app.on_dislike_preview(|i| {
+        with_ctx(|c| {
+            let Some(data) = c.collection() else { return };
+            let Data::Collection(col) = &*data else { return };
+            if let Some(t) = col.dislikes_preview.get(i as usize).cloned() {
                 c.like(t);
             }
         })

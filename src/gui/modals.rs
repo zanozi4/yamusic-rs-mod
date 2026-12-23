@@ -17,7 +17,7 @@ use yamusic_core::player::{Cmd, Loudness};
 use crate::platform::sys;
 
 use super::{keys, state, with_ctx, App, Ctx, Page, T, Theme};
-use super::shell::{apply_mode, check_updates_now, clear_update};
+use super::shell::apply_mode;
 
 const DONATE_URL: &str = "https://pay.cloudtips.ru/p/befb620d";
 
@@ -317,6 +317,36 @@ impl Ctx {
                 }
                 cfg.save();
             }
+            "unlock-plus" => {
+                let on = !app.get_unlock_plus();
+                app.set_unlock_plus(on);
+                yamusic_core::api::UNLOCK_PLUS.store(on, Ordering::Relaxed);
+                let mut st = self.st.borrow_mut();
+                st.cfg.unlock_plus = on;
+                st.cfg.save();
+            }
+            "auto-like" => {
+                let on = !app.get_auto_like();
+                app.set_auto_like(on);
+                yamusic_core::api::AUTO_LIKE.store(on, Ordering::Relaxed);
+                let mut st = self.st.borrow_mut();
+                st.cfg.auto_like = on;
+                st.cfg.save();
+            }
+            "lrclib-lyrics" => {
+                let on = !app.get_lrclib_lyrics();
+                app.set_lrclib_lyrics(on);
+                yamusic_core::api::LRCLIB_LYRICS.store(on, Ordering::Relaxed);
+                let mut st = self.st.borrow_mut();
+                st.cfg.lrclib_lyrics = on;
+                st.cfg.save();
+            }
+            "auto-quality" => {
+                let on = !app.get_auto_quality();
+                app.set_auto_quality(on);
+                self.st.borrow_mut().cfg.quality = if on { 0 } else { 1 };
+                self.apply_eq();
+            }
             "download-flac" => {
                 let on = !app.get_download_flac();
                 app.set_download_flac(on);
@@ -333,7 +363,6 @@ impl Ctx {
                 app.set_hidden_blocks(SharedString::new());
                 self.toast("Скрытые блоки снова на главной");
             }
-            "update-check" => check_updates_now(&ui),
             "releases" => sys::open_url(concat!(env!("CARGO_PKG_REPOSITORY"), "/releases")),
             "donate" => sys::open_url(DONATE_URL),
             "donate-hide" => {
@@ -357,25 +386,6 @@ impl Ctx {
                 } else {
                     self.toast("Не удалось изменить автозапуск");
                 }
-            }
-            "update-notify-only" => {
-                let on = !app.get_update_notify_only();
-                app.set_update_notify_only(on);
-                let mut st = self.st.borrow_mut();
-                st.cfg.update_notify_only = on;
-                st.cfg.save();
-            }
-            "check-updates" => {
-                let on = !app.get_check_updates();
-                app.set_check_updates(on);
-                yamusic_core::update::ENABLED.store(on, Ordering::Relaxed);
-                if !on {
-                    app.set_update_version(SharedString::new());
-                    clear_update();
-                }
-                let mut st = self.st.borrow_mut();
-                st.cfg.check_updates = on;
-                st.cfg.save();
             }
             "logout" => self.logout(),
             _ => {
@@ -549,10 +559,82 @@ impl Ctx {
     }
 }
 
+impl Ctx {
+    /// Мод из JS-клиента: перенести лайки из плейлиста по ссылке.
+    fn transfer_likes(self: &Rc<Self>) {
+        let Some(net) = self.st.borrow().net.clone() else {
+            self.toast("Войдите в аккаунт");
+            return;
+        };
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        let url = app.get_mod_playlist_url().trim().to_string();
+        let tail = if let Some(i) = url.find("/playlists/") {
+            &url[i + "/playlists/".len()..]
+        } else if let Some(i) = url.find("/playlist/") {
+            &url[i + "/playlist/".len()..]
+        } else {
+            ""
+        };
+        let id = tail
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .trim_matches('/')
+            .trim()
+            .to_string();
+        if id.is_empty() {
+            app.set_mod_task_status("Вставьте ссылку на плейлист".into());
+            return;
+        }
+
+        let set_status = |s: String| {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| c.ui().global::<App>().set_mod_task_status(s.into()));
+            });
+        };
+        let api = net.api.clone();
+        let uid = net.uid.clone();
+        let msg_net = net.clone();
+        set_status("Получение треков…".into());
+        std::thread::spawn(move || {
+            let ids = match api.playlist_track_ids(&id) {
+                Ok(v) => v,
+                Err(e) => {
+                    let msg = format!("Не удалось получить плейлист: {e}");
+                    set_status(msg.clone());
+                    msg_net.say(msg);
+                    return;
+                }
+            };
+            if ids.is_empty() {
+                let msg = "В плейлисте нет треков";
+                set_status(msg.into());
+                msg_net.say(msg);
+                return;
+            }
+            let (mut ok, mut failed) = (0usize, 0usize);
+            for full in &ids {
+                set_status(format!("Лайки: {}/{}", ok + failed + 1, ids.len()));
+                if api.like(&uid, full, false).is_err() {
+                    failed += 1;
+                } else {
+                    ok += 1;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
+            let msg = format!("Лайки поставлены: {ok} из {}", ids.len());
+            set_status(msg.clone());
+            msg_net.say(msg);
+        });
+    }
+}
+
 /// Привязать колбэки входа, аккаунта, настроек и скачивания списка.
 pub(super) fn bind(app: &App) {
     app.on_account_action(|id| with_ctx(|c| c.account_action(&id)));
     app.on_setting(|id| with_ctx(|c| c.setting(&id)));
+    app.on_mod_likes(|| with_ctx(|c| c.transfer_likes()));
     app.on_login_start(|| with_ctx(|c| c.login_start()));
     app.on_login_open(|| sys::open_url("https://ya.ru/device"));
     app.on_login_copy(|| {

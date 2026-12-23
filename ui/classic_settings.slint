@@ -307,18 +307,6 @@ export component ClassicSettings inherits Rectangle {
                         on: App.less-ai;
                         clicked => { App.setting("less-ai"); }
                     }
-                    SwitchItem {
-                        title: T.t("Статус в Discord");
-                        desc: App.discord-on && App.discord-status != "" ? App.discord-status : T.t("Показывать в профиле Discord, что вы слушаете");
-                        on: App.discord-on;
-                        clicked => { App.setting("discord"); }
-                    }
-                    SwitchItem { title: T.t("Проверять обновления"); desc: App.update-status; on: App.check-updates; clicked => { App.setting("check-updates"); } }
-                    if App.update-install-supported: SwitchItem {
-                        title: T.t("Только уведомлять об обновлениях");
-                        on: App.update-notify-only;
-                        clicked => { App.setting("update-notify-only"); }
-                    }
                 }
                 second := VerticalLayout {
                     x: root.narrow ? 0px : 392px;
@@ -367,11 +355,9 @@ export component ClassicSettings inherits Rectangle {
             Rectangle { height: 16px; }
             Rectangle {
                 height: 220px;
-                LinkText { x: 0px; y: 0px; width: 372px; text: T.t("Проверить обновления"); clicked => { App.setting("update-check"); } }
                 LinkText { x: 372px; y: 0px; width: 372px; text: T.t("Написать разработчикам"); clicked => { App.open-url(App.repository + "/issues"); } }
                 LinkText { x: 0px; y: 44px; width: 372px; text: T.t("Исходный код"); clicked => { App.open-url(App.repository); } }
                 LinkText { x: 372px; y: 44px; width: 372px; text: T.t("Лицензионное соглашение"); clicked => { App.open-url("https://yandex.ru/legal/music_mobile_agreement?lang=" + T.lang); } }
-                LinkText { x: 0px; y: 88px; width: 372px; text: T.t("Открыть страницу релизов"); clicked => { App.setting("releases"); } }
                 LinkText { x: 372px; y: 88px; width: 372px; text: T.t("Горячие клавиши"); clicked => { App.shortcuts-open = true; } }
                 LinkText { x: 0px; y: 132px; width: 372px; text: T.t("Помощь"); clicked => { App.open-url("https://yandex.ru/support/music/index.html?lang=" + T.lang); } }
                 LinkText { x: 372px; y: 132px; width: 372px; text: T.t("Правообладателям"); clicked => { App.open-url("https://yandex.ru/support/music/performers-and-copyright-holders.html?lang=" + T.lang); } }

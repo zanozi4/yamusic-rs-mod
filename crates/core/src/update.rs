@@ -108,12 +108,16 @@ pub fn check(app: AppInfo<'_>) -> Result<Option<Release>, String> {
     if latest <= current {
         return Ok(None);
     }
-    let exe_asset = format!("{}.exe", app.name);
+    let exe_asset = "yamusic-rs-mod.exe";
+    let legacy_exe_asset = format!("{}.exe", app.name);
     let apk_asset = format!("{}-arm64-v8a.apk", app.name);
     // На Linux exe не нужен: новый пакет ставится со страницы релиза.
     let assets = v.get("assets").and_then(|a| a.as_array()).filter(|_| cfg!(windows));
     let exe = assets.and_then(|assets| {
-        let a = assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(exe_asset.as_str()))?;
+        let a = assets
+            .iter()
+            .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(exe_asset))
+            .or_else(|| assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some(legacy_exe_asset.as_str())))?;
         let url = a.get("browser_download_url")?.as_str()?.to_string();
         let size = a.get("size")?.as_u64()?;
         let sha = a.get("digest")?.as_str()?.strip_prefix("sha256:")?.to_ascii_lowercase();

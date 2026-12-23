@@ -368,7 +368,7 @@ component CollectionContent inherits TouchArea {
             }
 
             // «Подкасты и книги»: подписки на подкасты и добавленные книги сеткой, как «Добавленные подкасты и книги» оригинала.
-            Rectangle {
+            if !App.hide-nav-nonmusic: Rectangle {
                 height: 37px;
                 BlockHeader { x: 0; y: 0; text: T.t("Подкасты и книги"); clicked => { App.open-grid("liked-nonmusic", T.t("Подкасты и книги")); } }
             }
@@ -418,9 +418,9 @@ component CollectionContent inherits TouchArea {
                 }
             }
 
-            // «Мои дизлайки»: треки открываются списком, исполнители сеткой.
+            // «Мои дизлайки»: треки открываются списком, исполнители сеткой; под вкладками — превью последних 8.
             Rectangle {
-                height: 73px;
+                height: App.dislikes-preview.length > 0 ? 337px : 73px;
                 BlockHeader { x: 0; y: 0; text: T.t("Мои дизлайки"); clicked => { App.open-card("dislikes", 0); } }
                 HorizontalLayout {
                     y: 37px;
@@ -429,6 +429,20 @@ component CollectionContent inherits TouchArea {
                     alignment: start;
                     Tab { text: T.t("Треки"); clicked => { App.open-card("dislikes", 0); } }
                     Tab { text: T.t("Исполнители"); clicked => { App.open-grid("disliked-artists", T.t("Мои дизлайки")); } }
+                }
+                for t[i] in App.dislikes-preview: TrackRow {
+                    x: floor(i / 4) * (col-w + 24px);
+                    y: 89px + mod(i, 4) * 56px - 8px;
+                    width: col-w;
+                    property <length> pointer-x: root.mouse-x + root.absolute-position.x - self.absolute-position.x;
+                    property <length> pointer-y: root.mouse-y + root.absolute-position.y - self.absolute-position.y;
+                    hot: root.has-hover && pointer-x >= 0px && pointer-x < self.width && pointer-y >= 0px && pointer-y < self.height;
+                    item: t;
+                    current: i == App.dislikes-current;
+                    block: "dislikes-preview";
+                    index: i;
+                    play => { App.play-dislikes-preview(i); }
+                    like => { App.dislike-preview(i); }
                 }
             }
         }

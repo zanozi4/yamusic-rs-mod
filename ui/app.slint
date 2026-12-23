@@ -12,6 +12,7 @@ import { ArtistPage } from "artist.slint";
 import { MyArtistsPage } from "artists.slint";
 import { GridPage } from "grid.slint";
 import { AccountMenu, SettingsPage, LoginScreen } from "account.slint";
+import { ModMenu } from "mod.slint";
 import { FullscreenPlayer } from "fullscreen.slint";
 import { TrackMenu, SoundSettings } from "popups.slint";
 import { ShortcutsModal, OverviewModal, AboutModal, VibeInviteModal } from "modals.slint";
@@ -465,6 +466,14 @@ export component AppWindow inherits Window {
         AccountMenu { }
     }
 
+    if App.mod-open: Fade {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        ModMenu { }
+    }
+
     if App.logged-out: LoginScreen {
         x: 0;
         y: 0;
@@ -635,8 +644,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    // «Доступна версия …» — как NotificationUpdate оригинала: та же плашка уведомления,
-    // справа кнопка «Обновить». Висит, пока не обновятся.
+    // «Доступна версия …» — проверка один раз при запуске, правая кнопка «Обновить».
     if App.update-version != "": Rectangle {
         property <float> k: App.motion ? 0 : 1;
         init => { k = 1; }
@@ -664,7 +672,6 @@ export component AppWindow inherits Window {
             font-size: App.classic ? 14px : Theme.font-size-label-m;
             font-weight: App.classic ? 400 : 500;
         }
-        // Ссылка на список изменений, чтобы перед обновлением было видно, что поменялось в коде.
         changes := Label {
             x: update-btn.x - self.width - Theme.spacer-size-m;
             text: T.t("Что изменилось");
@@ -688,7 +695,7 @@ export component AppWindow inherits Window {
                 : Theme.controls-color-secondary-default-enabled;
             opacity: App.update-busy ? 0.6 : 1;
             update-label := Label {
-                text: App.update-busy ? T.t("Загрузка…") : App.update-can-install && !App.update-notify-only
+                text: App.update-busy ? T.t("Загрузка…") : App.update-can-install
                     ? T.t("Обновить") : T.t("Открыть страницу релизов");
                 color: Theme.controls-color-secondary-on-default-enabled;
                 font-family: App.classic ? Classic.font : "YS Text";
@@ -702,7 +709,6 @@ export component AppWindow inherits Window {
             }
         }
     }
-
     // Пояснение к «!»: над значком, как всплывающая подсказка оригинала.
     if App.hint-open: Rectangle {
         x: max(8px, min(parent.width - self.width - 8px, App.hint-x - self.width / 2));

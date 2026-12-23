@@ -14,8 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Приложение Discord, под которым все пользователи показывают статус «Слушает».
 /// Его имя видно в профиле («Слушает …»), картинка `logo` — значок в углу обложки.
 pub const APP_ID: &str = "1570815647133474856";
-/// Ссылка второй кнопки статуса.
-const PROJECT_URL: &str = env!("CARGO_PKG_REPOSITORY");
+/// Имя активности в профиле Discord. Без «RS»: это имя должно быть «Яндекс Музыка».
+const DISCORD_NAME: &str = "Яндекс Музыка";
 /// Discord принимает не больше 5 обновлений статуса за 20 секунд.
 const RATE_MAX: usize = 5;
 const RATE_WINDOW: Duration = Duration::from_secs(20);
@@ -25,8 +25,6 @@ const PAUSE_MAX: Duration = Duration::from_secs(10 * 60);
 /// считает именно байты UTF-8. Если лимит превышен, он молча выбрасывает всю
 /// активность, хотя клиент отвечает «принято»: статус виден только себе.
 const TEXT_MAX: usize = 128;
-/// Ссылка первой кнопки статуса: сайт со скачиванием.
-const SITE_URL: &str = "https://spolzermod.github.io/yamusic-rs/";
 
 #[derive(Clone, Default)]
 pub struct DiscordCfg {
@@ -191,13 +189,13 @@ fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: b
         None => format!("https://music.yandex.ru/track/{}", t.id),
     };
     let mut a = json!({
+        "name": DISCORD_NAME, // Discord показывает это вместо имени приложения.
         // 2 — «Слушает», 0 — «Играет»: так показываем, если клиент не принял «Слушает».
         "type": kind,
         "details": fit(&t.title, TEXT_MAX, "Без названия"),
         "state": fit(&t.artists, TEXT_MAX, "Моя волна"),
         "buttons": [
-            { "label": "Скачать", "url": SITE_URL },
-            { "label": "Исходный код", "url": PROJECT_URL },
+            { "label": "Слушать в Яндекс Музыке", "url": url },
         ],
     });
     if playing {
@@ -211,13 +209,13 @@ fn activity(t: &Track, start: i64, end: Option<i64>, playing: bool, listening: b
         // В списке участников: «Слушает <название трека>», а не имя приложения.
         a["status_display_type"] = json!(2);
     }
-    let album = fit(&t.album_title, TEXT_MAX, env!("APP_NAME"));
+    let album = fit(&t.album_title, TEXT_MAX, DISCORD_NAME);
     a["assets"] = json!({
         "large_image": t.cover_url(400).unwrap_or_else(|| "logo".into()),
         "large_text": album,
         "large_url": url,
         "small_image": "logo",
-        "small_text": fit(env!("APP_NAME"), TEXT_MAX, "yamusic-rs"),
+        "small_text": DISCORD_NAME,
     });
     a
 }

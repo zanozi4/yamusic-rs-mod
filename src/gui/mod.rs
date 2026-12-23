@@ -184,10 +184,12 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         None => retry_assets(&ui),
     }
     load_id_icons(&ui);
-    yamusic_core::update::ENABLED.store(cfg.check_updates, Ordering::Relaxed);
     start_updates(&ui);
 
     yamusic_core::api::ALLOW_EXPLICIT.store(cfg.allow_explicit, Ordering::Relaxed);
+    yamusic_core::api::UNLOCK_PLUS.store(cfg.unlock_plus, Ordering::Relaxed);
+    yamusic_core::api::AUTO_LIKE.store(cfg.auto_like, Ordering::Relaxed);
+    yamusic_core::api::LRCLIB_LYRICS.store(cfg.lrclib_lyrics, Ordering::Relaxed);
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
     if cfg.log_volume {
@@ -220,10 +222,13 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     let platform = PlatformHandles::spawn(&player, cfg.discord_enabled, cfg.discord_app_id.clone());
     app.set_discord_on(cfg.discord_enabled);
     app.set_autostart(sys::autostart_enabled());
-    app.set_check_updates(cfg.check_updates);
-    app.set_update_install_supported(cfg!(windows));
-    app.set_update_notify_only(cfg.update_notify_only);
     app.set_allow_explicit(cfg.allow_explicit);
+    app.set_unlock_plus(cfg.unlock_plus);
+    app.set_auto_like(cfg.auto_like);
+    app.set_lrclib_lyrics(cfg.lrclib_lyrics);
+    app.set_auto_quality(cfg.quality == 0);
+    app.set_mod_playlist_url(SharedString::new());
+    app.set_mod_task_status(SharedString::new());
     app.set_linux(cfg!(target_os = "linux"));
     app.set_translations(crate::i18n::available());
     app.set_download_dir(music_dir(&cfg).display().to_string().into());

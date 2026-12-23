@@ -24,9 +24,9 @@ pub(super) fn load_track(api: &Api, t: &Track, quality: u8) -> Res<Audio> {
 
 fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
     let expect_flac = link.expects_flac();
-    let (first, format) = (api.open_from(&link.url, 0)?, link.format.clone());
+    let (first, format, key) = (api.open_from(&link.url, 0)?, link.format.clone(), link.aes_key()?);
     let (again, id) = (api.clone(), t.id.clone());
-    let buf = Buf::download(first, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
+    let buf = Buf::download(first, key, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
     let dec = Decoded::open_stream(buf.reader(), expect_flac).map_err(|e| format!("не удалось декодировать: {e}"))?;
     Ok((buf, dec, format))
 }

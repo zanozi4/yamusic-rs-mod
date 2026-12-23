@@ -42,6 +42,7 @@ impl Api {
     /// `count` — сколько плейлистов и альбомов на вкладке.
     pub fn collection(&self, uid: &str, count: u32) -> Res<Collection> {
         let (likes_count, likes_preview) = self.collection_likes()?;
+        let dislikes_preview = self.dislikes_preview(uid).unwrap_or_default();
         let top = self.get_raw("/personal/top/artists/month?count=5").unwrap_or_default();
         let pls = self.get_raw(&format!("/landing-blocks/collection/playlists-liked-and-playlists-created?count={count}")).unwrap_or_default();
         let albums = self.get_raw(&format!("/landing-blocks/collection/albums-liked-and-albums-presaved?count={count}")).unwrap_or_default();
@@ -56,6 +57,7 @@ impl Api {
             likes_count,
             likes_cover,
             likes_preview,
+            dislikes_preview,
             top_artists: top.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_top_artist).collect()).unwrap_or_default(),
             playlist_tabs: tabs(&pls, "playlist", parse_playlist).into(),
             album_tabs: tabs(&albums, "album", parse_album).into(),
@@ -250,6 +252,27 @@ impl Api {
             .unwrap_or_default())
     }
 
+    /// Восемь последних дизлайков для блока «Мои дизлайки» в коллекции, новые сверху.
+    pub fn dislikes_preview(&self, uid: &str) -> Res<Vec<Track>> {
+        let v = self.get(&format!("/users/{uid}/dislikes/tracks"), &[])?;
+        let mut items: Vec<(u64, String)> = v
+            .pointer("/library/tracks")
+            .and_then(|t| t.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| Some((x.get("timestamp").and_then(Value::as_u64).unwrap_or(0), s(x.get("id"))?)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        items.sort_by(|a, b| b.0.cmp(&a.0));
+        let ids: Vec<String> = items.into_iter().take(8).map(|(_, id)| id).collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let by_id: std::collections::HashMap<_, _> = self.tracks(&ids)?.into_iter().map(|t| (t.id.clone(), t)).collect();
+        Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
+    }
+
     pub fn playlist(&self, uid: &str, kind: &str) -> Res<(Playlist, Vec<Track>)> {
         let v = self.get(&format!("/users/{uid}/playlists/{kind}"), &[])?;
         let pl = parse_playlist(&v).ok_or("нет данных о плейлисте")?;
@@ -273,6 +296,27 @@ impl Api {
                 .collect();
         }
         Ok((pl, tracks))
+    }
+
+    /// Полные id треков плейлиста по публичной ссылке `/playlists/<id>` — для переноса лайков.
+    /// `richTracks=false` ответ дешевле: нужен только `id` и `albumId`.
+    pub fn playlist_track_ids(&self, id: &str) -> Res<Vec<String>> {
+        let v = self.get(&format!("/playlist/{id}"), &[("richTracks", "false")])?;
+        Ok(v.get("tracks")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| {
+                        let track = s(item.get("id"))?;
+                        Some(match s(item.get("albumId")) {
+                            Some(album) => format!("{track}:{album}"),
+                            None => track,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     pub fn playlists(&self, uid: &str) -> Res<Vec<Playlist>> {

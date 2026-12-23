@@ -242,8 +242,15 @@ impl Net {
         self.store.lock().unwrap().remove(key);
     }
 
-    pub fn dislike_saved(&self, track: &Track) {
+    pub fn dislike_saved(&self, track: &Track, added: bool) {
         self.forget("dislikes");
+        if let Some(Data::Collection(c)) = self.store.lock().unwrap().get_mut("collection").and_then(Slot::edit) {
+            c.dislikes_preview.retain(|t| t.id != track.id);
+            if added {
+                c.dislikes_preview.insert(0, track.clone());
+                c.dislikes_preview.truncate(8);
+            }
+        }
         // Дизлайк мог относиться к треку, у которого вообще не было лайка.
         self.update_likes(track, false, false);
     }

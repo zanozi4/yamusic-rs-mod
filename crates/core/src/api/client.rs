@@ -22,8 +22,12 @@ pub const OAUTH_BASE: &str = "https://oauth.yandex.ru";
 
 /// Соль ссылки на mp3 из download-info.
 pub const MP3_SALT: &str = "XGRlBW9FXlekgbPrRHuSiA";
-/// Ключ подписи запросов get-file-info и текстов песен.
+/// Ключ подписи текстов песен и старых запросов get-file-info.
 pub const SIGN_KEY: &str = "p93jhgh689SBReK6ghtw62";
+/// Ключ подписи запросов десктопного приложения.
+pub const DESKTOP_SIGN_KEY: &str = "kzqU4XhfCaY6B6JTHODeq5";
+/// Список кодеков десктопного приложения.
+pub const DESKTOP_CODECS: &str = "flac,aac,he-aac,mp3,flac-mp4,aac-mp4,he-aac-mp4";
 
 /// Заголовок клиента для старых методов (стрим, лайки, очередь).
 pub const ANDROID_CLIENT: &str = "YandexMusicAndroid/24023621";
@@ -39,6 +43,21 @@ pub static QUALITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::n
 
 /// Включён классический интерфейс: «Моя музыка» грузится целиком, у исполнителя десять популярных треков.
 pub static CLASSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Экспериментальный режим воспроизведения. По умолчанию выключен.
+pub static UNLOCK_PLUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Автолайк: ставить «Мне нравится» каждому новому треку.
+pub static AUTO_LIKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Тексты из LRCLib, когда Яндекс не отдаёт их.
+pub static LRCLIB_LYRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn plus_unlock() -> bool {
+    UNLOCK_PLUS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn lrclib_lyrics() -> bool {
+    LRCLIB_LYRICS.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 static LANG: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
 
@@ -132,13 +151,29 @@ pub fn iso_now() -> String {
 }
 
 pub(super) fn sign(msg: &str) -> Res<String> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(SIGN_KEY.as_bytes()).map_err(|e| e.to_string())?;
+    sign_with(SIGN_KEY, msg)
+}
+
+pub(super) fn sign_with(key: &str, msg: &str) -> Res<String> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|e| e.to_string())?;
     mac.update(msg.as_bytes());
     Ok(base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes()))
 }
 
 pub(super) fn short(s: &str) -> String {
     s.chars().take(200).collect()
+}
+
+/// При `X-Yandex-Music-Without-Invocation-Info: 1` сервер отдаёт тело напрямую, без
+/// обёртки `{"result": ...}`; с заголовком — в обёртке. Оба вида допустимы.
+pub fn unwrap_result(v: Value) -> Value {
+    v.get("result").cloned().unwrap_or(v)
+}
+
+/// Проверяет, что `downloadInfo` относится к запрошенному треку.
+pub(super) fn download_info_is_track(di: &Value, track_id: &str) -> bool {
+    let got = str_of(di, "trackId");
+    got.is_empty() || got == track_id
 }
 
 fn xml_tag<'a>(xml: &'a str, name: &str) -> Res<&'a str> {
@@ -200,18 +235,53 @@ fn pick_variant(arr: &[Value], quality: u8) -> Option<&Value> {
     .or_else(|| arr.iter().max_by_key(rank))
 }
 
-/// Прямая ссылка на аудио и его формат («MP3 320»).
+/// Прямая ссылка на аудио, его формат («MP3 320») и ключ расшифровки, если он есть.
 pub struct StreamUrl {
     pub url: String,
     pub format: String,
+    pub key: Option<String>,
+    pub codec: String,
     again: Again,
 }
 
+/// Ссылка на файл вместе с ключом расшифровки потока.
+#[derive(Clone, Debug)]
+pub struct StreamInfo {
+    pub url: String,
+    pub key: Option<String>,
+    pub codec: String,
+}
+
+impl StreamInfo {
+    pub(crate) fn plain(url: String) -> Self {
+        StreamInfo { url, key: None, codec: String::new() }
+    }
+}
+
 impl StreamUrl {
+    pub(crate) fn from_info(info: StreamInfo, quality: &'static str) -> Self {
+        let format = info.codec.replace("he-", "HE-").to_uppercase();
+        StreamUrl {
+            url: info.url,
+            format,
+            key: info.key,
+            codec: info.codec.clone(),
+            again: Again::Desktop { quality, codecs: DESKTOP_CODECS, codec: info.codec },
+        }
+    }
+
+    pub(crate) fn info(&self) -> StreamInfo {
+        StreamInfo { url: self.url.clone(), key: self.key.clone(), codec: self.codec.clone() }
+    }
+
+    pub(crate) fn aes_key(&self) -> Res<Option<[u8; 16]>> {
+        crate::crypt::aes_key(self.key.as_deref())
+    }
+
     pub(crate) fn expects_flac(&self) -> bool {
         let codec = match &self.again {
-            Again::Variant(key) => &key.codec,
-            Again::File { codec, .. } => codec,
+            Again::Variant(key) => key.codec.as_str(),
+            Again::File { codec, .. } | Again::Desktop { codec, .. } => codec.as_str(),
         };
         codec.eq_ignore_ascii_case("flac") || codec.eq_ignore_ascii_case("flac-mp4")
     }
@@ -222,6 +292,8 @@ enum Again {
     Variant(VariantKey),
     /// get-file-info с тем же качеством и одним кодеком.
     File { quality: &'static str, codec: String },
+    /// Десктопный get-file-info с тем же набором кодеков.
+    Desktop { quality: &'static str, codecs: &'static str, codec: String },
 }
 
 /// Ответ `account/experiments/details` → имена экспериментов с группой `on`.
@@ -295,6 +367,13 @@ impl Api {
             .header("X-Yandex-Music-Without-Invocation-Info", "1")
     }
 
+    /// Запрос от имени десктопного плеера без device-заголовка.
+    fn player_req(&self, method: Method, path: &str) -> RequestBuilder {
+        self.req_as(method, path, desktop_client())
+            .header("X-Yandex-Music-Frontend", "new")
+            .header("X-Yandex-Music-Without-Invocation-Info", "1")
+    }
+
     fn req_as(&self, method: Method, path_or_url: &str, client: &str) -> RequestBuilder {
         let url = if path_or_url.starts_with("https://") || path_or_url.starts_with("http://") {
             path_or_url.to_string()
@@ -323,7 +402,7 @@ impl Api {
         Ok((status, text))
     }
 
-    /// Запрос к API, возвращает поле `result`.
+    /// Запрос к API: возвращает `result`, а при ответе без invocationInfo — всё тело целиком.
     pub(super) fn send(&self, rb: RequestBuilder) -> Res<Value> {
         let (status, text) = self.send_text(rb)?;
         let v: Value = serde_json::from_str(&text).map_err(|_| format!("HTTP {status}: {}", short(&text)))?;
@@ -331,6 +410,8 @@ impl Api {
             let msg = v
                 .pointer("/error/message")
                 .or_else(|| v.pointer("/error/name"))
+                .or_else(|| v.get("message"))
+                .or_else(|| v.get("name"))
                 .and_then(|m| m.as_str())
                 .unwrap_or("");
             if status.as_u16() == 401 || status.as_u16() == 403 {
@@ -338,7 +419,7 @@ impl Api {
             }
             return Err(format!("HTTP {status}: {msg}"));
         }
-        Ok(v.get("result").cloned().unwrap_or(Value::Null))
+        Ok(unwrap_result(v))
     }
 
     pub(super) fn get(&self, path: &str, query: &[(&str, &str)]) -> Res<Value> {
@@ -370,7 +451,7 @@ impl Api {
             return Err(format!("HTTP {status}: {}", short(&text)));
         }
         let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-        Ok(v.get("result").cloned().unwrap_or(v))
+        Ok(unwrap_result(v))
     }
 
     /// Настройки аккаунта: `aiContentReductionEnabled` и прочее.
@@ -386,10 +467,11 @@ impl Api {
         let v = self.get("/account/status", &[])?;
         let acc = v.get("account").ok_or("в ответе нет account")?;
         let uid = s(acc.get("uid")).ok_or("Яндекс не узнал токен — нужно войти заново")?;
+        let has_plus = v.pointer("/plus/hasPlus").and_then(|x| x.as_bool()).unwrap_or(false);
         Ok(Account {
             uid,
             login: str_of(acc, "login"),
-            has_plus: v.pointer("/plus/hasPlus").and_then(|x| x.as_bool()).unwrap_or(false),
+            has_plus: plus_unlock() || has_plus,
         })
     }
 
@@ -411,10 +493,17 @@ impl Api {
 
     /// Что играть и его формат («FLAC», «MP3 320»). При «Превосходном» качестве — lossless.
     pub(crate) fn stream_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if plus_unlock() {
+            let q = if quality == 0 { "lossless" } else { "nq" };
+            match self.file_info_player(track_id, q, DESKTOP_CODECS) {
+                Ok(info) => return Ok(StreamUrl::from_info(info, q)),
+                Err(e) => crate::config::log(format!("get-file-info {track_id} ({q}): {e}; пробуем обычные методы")),
+            }
+        }
         if quality == 0 {
             match self.file_info(track_id, "lossless", "flac-mp4,flac") {
                 Ok((codec, url)) if codec.starts_with("flac") => {
-                    return Ok(StreamUrl { url, format: "FLAC".into(), again: Again::File { quality: "lossless", codec } });
+                    return Ok(StreamUrl { url, format: "FLAC".into(), key: None, codec: codec.clone(), again: Again::File { quality: "lossless", codec } });
                 }
                 Ok(_) => {}
                 Err(e) => crate::config::log(format!("flac {track_id}: {e}")),
@@ -432,6 +521,8 @@ impl Api {
                 .map(|(codec, url)| StreamUrl {
                     format: codec.replace("he-", "HE-").to_uppercase(),
                     url,
+                    key: None,
+                    codec: codec.clone(),
                     again: Again::File { quality: "nq", codec },
                 })
                 .map_err(|e2| format!("download-info: {e1}; get-file-info: {e2}")),
@@ -456,13 +547,35 @@ impl Api {
                 }
                 Ok(url)
             }
+            Again::Desktop { quality, codecs, codec } => {
+                let info = self.file_info_player(track_id, quality, codecs)?;
+                if !codec.is_empty() && !info.codec.eq_ignore_ascii_case(codec) {
+                    return Err(format!("докачка получила кодек {}", info.codec));
+                }
+                if info.key != link.key {
+                    return Err("докачка получила другой ключ шифрования".into());
+                }
+                Ok(info.url)
+            }
         }
     }
 
     /// Lossless без шифрования есть только как FLAC в MP4. None — у трека нет FLAC.
     pub fn flac_url(&self, track_id: &str) -> Res<Option<String>> {
+        Ok(self.flac_stream(track_id)?.map(|i| i.url))
+    }
+
+    /// Lossless вместе с ключом расшифровки потока.
+    pub fn flac_stream(&self, track_id: &str) -> Res<Option<StreamInfo>> {
+        if plus_unlock() {
+            match self.file_info_player(track_id, "lossless", DESKTOP_CODECS) {
+                Ok(info) if info.codec.starts_with("flac") => return Ok(Some(info)),
+                Ok(_) => {}
+                Err(e) => crate::config::log(format!("get-file-info flac {track_id}: {e}; пробуем старый метод")),
+            }
+        }
         let (codec, url) = self.file_info(track_id, "lossless", "flac-mp4,flac")?;
-        Ok(codec.starts_with("flac").then_some(url))
+        Ok(codec.starts_with("flac").then(|| StreamInfo { url, key: None, codec }))
     }
 
     fn stream_url_legacy(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
@@ -472,11 +585,11 @@ impl Api {
         let key = variant_key(pick);
         let codec = key.codec.to_uppercase();
         let format = match key.bitrate {
-            0 => codec,
+            0 => codec.clone(),
             kbps => format!("{codec} {kbps}"),
         };
         let info_url = pick.get("downloadInfoUrl").and_then(|u| u.as_str()).ok_or("нет downloadInfoUrl")?;
-        Ok(StreamUrl { url: self.mp3_from_info(info_url)?, format, again: Again::Variant(key) })
+        Ok(StreamUrl { url: self.mp3_from_info(info_url)?, format, key: None, codec, again: Again::Variant(key) })
     }
 
     /// XML одного варианта download-info → прямая ссылка.
@@ -491,36 +604,97 @@ impl Api {
         direct_mp3(&xml)
     }
 
-    /// Кодек и ссылка из get-file-info.
-    fn file_info(&self, track_id: &str, quality: &str, codecs: &str) -> Res<(String, String)> {
+    /// Десктопный `get-file-info`: подпись ключом плеера и повтор до совпадения `downloadInfo.trackId`.
+    fn file_info_player(&self, track_id: &str, quality: &str, codecs: &str) -> Res<StreamInfo> {
         let ts = now().as_secs().to_string();
-        let transports = "raw";
-        let mut sg = sign(&format!("{ts}{track_id}{quality}{codecs}{transports}").replace(',', ""))?;
+        let transports = "encraw";
+        let mut sg = sign_with(DESKTOP_SIGN_KEY, &format!("{ts}{track_id}{quality}{codecs}{transports}").replace(',', ""))?;
         sg.pop();
-        let v = self.get(
-            "/get-file-info",
-            &[
+        let mut last = String::new();
+        for attempt in 0..10 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            let rb = self.player_req(Method::GET, "/get-file-info").query(&[
                 ("ts", ts.as_str()),
                 ("trackId", track_id),
                 ("quality", quality),
                 ("codecs", codecs),
                 ("transports", transports),
                 ("sign", sg.as_str()),
-            ],
-        )?;
-        let di = v.get("downloadInfo").ok_or("нет downloadInfo")?;
-        let url = di
-            .get("url")
-            .and_then(|u| u.as_str())
-            .or_else(|| di.get("urls")?.get(0)?.as_str())
-            .ok_or("нет url в downloadInfo")?;
-        Ok((str_of(di, "codec"), url.to_string()))
+            ]);
+            let v = self.send(rb)?;
+            let di = v.get("downloadInfo").ok_or("нет downloadInfo")?;
+            if !download_info_is_track(di, track_id) {
+                last = format!("сервер вернул трек {} вместо {track_id}", str_of(di, "trackId"));
+                crate::config::log(format!("get-file-info: {last}, попытка {}", attempt + 1));
+                continue;
+            }
+            let url = di
+                .get("url")
+                .and_then(|u| u.as_str())
+                .or_else(|| di.get("urls")?.get(0)?.as_str())
+                .ok_or("нет url в downloadInfo")?;
+            return Ok(StreamInfo {
+                url: url.to_string(),
+                key: s(di.get("key")),
+                codec: str_of(di, "codec"),
+            });
+        }
+        Err(format!("не удалось получить ссылку на трек: {last}"))
+    }
+
+    /// Кодек и ссылка из get-file-info; повторяем запрос, если `trackId` не совпал.
+    fn file_info(&self, track_id: &str, quality: &str, codecs: &str) -> Res<(String, String)> {
+        let ts = now().as_secs().to_string();
+        let transports = "raw";
+        let mut sg = sign(&format!("{ts}{track_id}{quality}{codecs}{transports}").replace(',', ""))?;
+        sg.pop();
+        let mut last = String::new();
+        for attempt in 0..5 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            let v = self.get(
+                "/get-file-info",
+                &[
+                    ("ts", ts.as_str()),
+                    ("trackId", track_id),
+                    ("quality", quality),
+                    ("codecs", codecs),
+                    ("transports", transports),
+                    ("sign", sg.as_str()),
+                ],
+            )?;
+            let di = v.get("downloadInfo").ok_or("нет downloadInfo")?;
+            if !download_info_is_track(di, track_id) {
+                last = format!("сервер вернул трек {} вместо {track_id}", str_of(di, "trackId"));
+                continue;
+            }
+            let url = di
+                .get("url")
+                .and_then(|u| u.as_str())
+                .or_else(|| di.get("urls")?.get(0)?.as_str())
+                .ok_or("нет url в downloadInfo")?;
+            return Ok((str_of(di, "codec"), url.to_string()));
+        }
+        Err(format!("не удалось получить ссылку на трек: {last}"))
     }
 
     /// Скачать файл потоком на диск; поднятый `stop` прерывает загрузку на следующем куске.
     pub fn download_to(&self, url: &str, path: &std::path::Path, stop: &std::sync::atomic::AtomicBool) -> Res<u64> {
+        self.download_stream(&StreamInfo::plain(url.to_string()), path, stop)
+    }
+
+    /// Скачать файл потоком на диск, расшифровав его при наличии ключа.
+    pub fn download_stream(&self, info: &StreamInfo, path: &std::path::Path, stop: &std::sync::atomic::AtomicBool) -> Res<u64> {
         use std::io::{Read as _, Write as _};
-        let mut resp = self.http.get(url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
+        let key = crate::crypt::aes_key(info.key.as_deref())?;
+        let mut ctr = match key {
+            Some(k) => Some(crate::crypt::Ctr128::new(&k)?),
+            None => None,
+        };
+        let mut resp = self.http.get(&info.url).send().map_err(|e| format!("сеть: {}", crate::config::chain(&e)))?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status()));
         }
@@ -535,6 +709,9 @@ impl Api {
             let k = resp.read(&mut buf).map_err(|e| format!("загрузка прервалась: {e}"))?;
             if k == 0 {
                 break;
+            }
+            if let Some(c) = &mut ctr {
+                c.apply(&mut buf[..k]);
             }
             f.write_all(&buf[..k]).map_err(|e| format!("файл: {e}"))?;
             n += k as u64;
@@ -713,5 +890,23 @@ mod tests {
         assert!(resp.read(&mut rest).is_err());
         assert!(started.elapsed() < Duration::from_millis(450));
         h.join().unwrap();
+    }
+
+    #[test]
+    fn unwrap_result_handles_invocationless_responses() {
+        let plain = json!({"downloadInfo": {"trackId": "32957579", "url": "https://..."}});
+        assert_eq!(unwrap_result(plain.clone()), plain);
+        let wrapped = json!({"invocationInfo": {}, "result": plain.clone()});
+        assert_eq!(unwrap_result(wrapped), plain);
+        let arr = json!([{"codec": "mp3"}]);
+        assert_eq!(unwrap_result(arr.clone()), arr);
+    }
+
+    #[test]
+    fn download_info_checks_track_id() {
+        let ok = json!({"trackId": "32957579", "url": "https://..."});
+        assert!(download_info_is_track(&ok, "32957579"));
+        let other = json!({"trackId": "66666666", "url": "https://..."});
+        assert!(!download_info_is_track(&other, "32957579"));
     }
 }

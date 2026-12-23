@@ -68,6 +68,14 @@ pub struct Config {
     pub update_notify_only: bool,
     /// «Треки 18+» в меню профиля.
     pub allow_explicit: bool,
+    /// Экспериментальный режим воспроизведения. По умолчанию выключен.
+    pub unlock_plus: bool,
+    /// Ставить лайк каждому новому треку (меню мода).
+    pub auto_like: bool,
+    /// Тексты песен из открытой базы LRCLib, когда у Яндекса нет текста.
+    pub lrclib_lyrics: bool,
+    /// Отметка миграции: скрытие пунктов навбара применено и к существующему профилю.
+    pub nav_defaults_applied: bool,
     /// Добавлять треки в конец плейлиста, а не в начало.
     pub add_to_end: bool,
     /// Пятно «Моей волны» движется. Выключено: анимация всё время тратит процессор.
@@ -118,8 +126,8 @@ impl Default for Config {
             lang: "ru".into(),
             navbar_collapsed: false,
             hide_nav_trends: false,
-            hide_nav_concerts: false,
-            hide_nav_nonmusic: false,
+            hide_nav_concerts: true,
+            hide_nav_nonmusic: true,
             mode: "smooth".into(),
             skin: "modern".into(),
             system_frame: false,
@@ -130,6 +138,10 @@ impl Default for Config {
             check_updates: true,
             update_notify_only: false,
             allow_explicit: true,
+            unlock_plus: false,
+            auto_like: false,
+            lrclib_lyrics: true,
+            nav_defaults_applied: false,
             add_to_end: false,
             wave_motion: false,
             crossfade_secs: 0,
@@ -245,6 +257,14 @@ impl Config {
                 c.token = Some(plain.trim().to_string());
             }
             // Открытый токен с диска убираем сразу.
+            c.save();
+        }
+        // Новые значения по умолчанию: «Концерты» и «Книги и подкасты» скрыты и в уже
+        // существующем config.json. Повторно включаем только один раз — дальше тумблерами в меню.
+        if !c.nav_defaults_applied {
+            c.hide_nav_concerts = true;
+            c.hide_nav_nonmusic = true;
+            c.nav_defaults_applied = true;
             c.save();
         }
         c

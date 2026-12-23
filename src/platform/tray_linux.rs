@@ -18,7 +18,6 @@ pub enum Event {
     PlayPause,
     Prev,
     Next,
-    Updates,
     Terms,
     Recommendations,
     Support,
@@ -37,7 +36,6 @@ pub struct MenuState {
 #[derive(Clone, PartialEq, Eq)]
 struct Labels {
     toggle: String,
-    updates: String,
     play_pause: String,
     prev: String,
     next: String,
@@ -53,7 +51,6 @@ impl Labels {
         let tr = crate::i18n::tr;
         Self {
             toggle: tr(if s.minimized { "Развернуть" } else { "Свернуть" }),
-            updates: tr("Проверить обновления"),
             play_pause: tr(if s.playing { "Пауза" } else { "Воспроизведение" }),
             prev: tr("Предыдущая песня"),
             next: tr("Следующая песня"),
@@ -163,7 +160,6 @@ impl Tray for LinuxTray {
         };
         vec![
             item(&self.labels.toggle, true, Event::Toggle),
-            item(&self.labels.updates, true, Event::Updates),
             MenuItem::Separator,
             item(&self.labels.play_pause, true, Event::PlayPause),
             item(&self.labels.prev, self.state.can_prev, Event::Prev),

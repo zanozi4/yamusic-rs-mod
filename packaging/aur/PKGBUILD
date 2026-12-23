@@ -8,7 +8,7 @@ pkgver=1.2.0
 pkgrel=1
 pkgdesc='Неофициальный клиент Яндекс Музыки на Rust и Slint, без Electron'
 arch=('x86_64' 'aarch64')
-url='https://github.com/SpolzerMod/yamusic-rs'
+url='https://github.com/zanozi4/yamusic-rs-mod'
 license=('GPL-3.0-only')
 # Wayland, X11 и xkbcommon winit открывает через dlopen, namcap их не видит.
 depends=('alsa-lib' 'fontconfig' 'freetype2' 'glibc' 'hicolor-icon-theme' 'libgcc' 'libstdc++'

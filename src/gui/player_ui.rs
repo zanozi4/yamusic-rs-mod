@@ -2,10 +2,11 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use yamusic_core::api::{target, Api, SearchHistoryEntry, Track};
+use yamusic_core::api::{target, Api, SearchHistoryEntry, Track, AUTO_LIKE};
 use yamusic_core::config::log;
 use yamusic_core::data::net_store::{Data, Net};
 use yamusic_core::fmt::mmss;
@@ -185,6 +186,10 @@ impl Ctx {
         let changed = self.st.borrow().track_id.as_deref() != Some(t.id.as_str());
         if changed {
             self.st.borrow_mut().track_id = Some(t.id.clone());
+            // Автолайк: новый трек сразу идёт в «Мне нравится», без ручного нажатия.
+            if AUTO_LIKE.load(Ordering::Relaxed) && self.st.borrow().net.is_some() && !self.player.is_liked(&t.id) {
+                self.player.send(Cmd::LikeTrack(t.clone(), None));
+            }
             app.set_title(t.title.clone().into());
             app.set_artists(t.artists.clone().into());
             let names: Vec<SharedString> = if t.artist_list.iter().all(|a| a.id.is_empty()) {
@@ -351,13 +356,9 @@ impl Ctx {
         self.update_chart_current();
     }
 
-    /// Предупредить один раз за сессию, если нет подписки Яндекс Плюс.
+    /// Ничего не показываем: уведомления о подписке не нужны.
     pub(super) fn warn_no_plus(self: &Rc<Self>) {
-        let s = self.player.state();
-        if s.status == Status::Ready && !s.has_plus && !self.st.borrow().plus_warned {
-            self.st.borrow_mut().plus_warned = true;
-            self.toast("Нет активной подписки Яндекс Плюс — сервер отдаёт рекламу вместо треков");
-        }
+        let _ = self;
     }
 
     /// Пользователь что-то включил: показать плеер и снять с паузы.
@@ -466,7 +467,7 @@ impl Ctx {
         let net = self.st.borrow().net.clone();
         self.player.send(Cmd::Dislike(Some(Box::new(move |track, added, result| {
             let Some(net) = net.filter(|_| result.is_ok()) else { return };
-            if added { net.dislike_saved(track) } else { net.forget("dislikes") }
+            net.dislike_saved(track, added);
         }))));
     }
 
@@ -668,6 +669,7 @@ pub(super) fn bind(app: &App, player: &Player) {
         with_ctx(|c| {
             c.st.borrow_mut().cfg.quality = q.clamp(0, 2) as u8;
             c.apply_eq();
+            c.ui().global::<App>().set_auto_quality(q == 0);
         })
     });
     app.on_eq_toggle(|| {

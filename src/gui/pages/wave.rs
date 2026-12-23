@@ -316,11 +316,6 @@ impl Ctx {
         let Some(net) = self.st.borrow().net.clone() else { return };
         // У волны один сид — станция, её ключ в Коллекции — она сама.
         let liked = self.st.borrow().wave.liked.contains(station);
-        // Без Плюса оригинал вместо лайка и ссылки открывает окно подписки, его здесь нет.
-        if !s.has_plus && (key == "share" || key == "like" && !liked) {
-            self.toast("У вас пока нет мультиподписки Плюс");
-            return;
-        }
         if !self.st.borrow_mut().wave.busy.insert(key) {
             return;
         }

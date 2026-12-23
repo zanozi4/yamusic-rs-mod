@@ -115,18 +115,18 @@ pub fn save_track(api: &Api, dir: &std::path::Path, t: &Track, naming: Naming, f
         if attempt > 0 {
             std::thread::sleep(Duration::from_secs(2 * attempt));
         }
-        let url = || {
+        let info = || {
             if flac {
-                match api.flac_url(&t.id) {
-                    Ok(Some(u)) => return Ok(u),
+                match api.flac_stream(&t.id) {
+                    Ok(Some(i)) => return Ok(i),
                     Ok(None) => {}
                     Err(e) => log(format!("flac {}: {e}", t.id)),
                 }
             }
             // Без «Скачивать в FLAC» файл — mp3, даже если плеер играет lossless.
-            api.mp3_url(&t.id, crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)).map(|link| link.url)
+            api.stream_url(&t.id, crate::api::QUALITY.load(std::sync::atomic::Ordering::Relaxed)).map(|link| link.info())
         };
-        match url().and_then(|u| api.download_to(&u, &part, stop)) {
+        match info().and_then(|i| api.download_stream(&i, &part, stop)) {
             Ok(n) if n > 0 => {
                 last.clear();
                 break;

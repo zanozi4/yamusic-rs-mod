@@ -6,11 +6,11 @@ use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
-use super::client::{now, sign, Api, CLASSIC};
+use super::client::{lrclib_lyrics as lrclib_enabled, now, sign, Api, CLASSIC};
 use super::types::{
-    album_card, album_tracks, artist_card, cards, parse_album, parse_artist, parse_credits, parse_lrc, parse_playlist, parse_track,
-    plain_text, playlist_card, release_card, results, s, search_history, str_of, Album, Artist, ArtistFull, Card, ChartTrack, Lyrics, Res,
-    Search, SearchLanding, Track, TrackInfo,
+    album_card, album_tracks, artist_card, cards, lrclib_best, lrclib_convert, lrclib_records, parse_album, parse_artist, parse_credits,
+    parse_lrc, parse_playlist, parse_track, plain_text, playlist_card, release_card, results, s, search_history, str_of, yandex_paywall, Album,
+    Artist, ArtistFull, Card, ChartTrack, Lyrics, LrclibRecord, Res, Search, SearchLanding, Track, TrackInfo,
 };
 
 /// Названия жанров по id, для классического интерфейса.
@@ -348,40 +348,125 @@ impl Api {
         Ok((album, album_tracks(&v)))
     }
 
+    /// Сначала текст Яндекса, потом LRCLib. Важно именно не подделывать таймкоды:
+    /// «Текстомузыка» живёт реальными метками строк, по ним же клик перематывает трек.
+    /// Обычный текст без меток остаётся обычным текстом.
     pub fn lyrics(&self, track_id: &str) -> Res<Lyrics> {
-        let mut out = Lyrics::default();
         for format in ["LRC", "TEXT"] {
-            let ts = now().as_secs().to_string();
-            let sg = sign(&format!("{track_id}{ts}"))?;
-            let v = match self.get(&format!("/tracks/{track_id}/lyrics"), &[("format", format), ("timeStamp", &ts), ("sign", &sg)]) {
-                Ok(v) => v,
-                // Синхронного текста нет у многих треков — тогда берётся обычный.
-                Err(_) if format == "LRC" => continue,
-                // 404 — у трека нет текста вообще: это не ошибка, показываем пустой.
-                Err(e) if e.starts_with("HTTP 404") => return Ok(out),
-                Err(e) => return Err(e),
-            };
-            let url = v.get("downloadUrl").and_then(|u| u.as_str()).ok_or("нет ссылки на текст")?;
-            let (status, text) = self.send_text(self.http.get(url))?;
-            if !status.is_success() {
-                return Err(format!("текст: HTTP {status}"));
-            }
-            out.writers = v
-                .get("writers")
-                .and_then(|w| w.as_array())
-                .map(|w| w.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
-                .unwrap_or_default();
-            out.source = v.pointer("/major/prettyName").and_then(|m| m.as_str()).unwrap_or("").to_string();
-            if format == "LRC" {
-                out.synced = parse_lrc(&text);
-                if !out.synced.is_empty() {
-                    return Ok(out);
-                }
-            } else {
-                out.text = text.lines().map(|l| l.trim_end().to_string()).collect();
+            match self.yandex_lyrics(track_id, format) {
+                Ok(l) if format == "LRC" && !l.synced.is_empty() => return Ok(l),
+                Ok(l) if format == "TEXT" && !l.text.is_empty() => return Ok(l),
+                Ok(_) => {}
+                // У трека просто нет текста в Яндексе — это не ошибка, идём в fallback.
+                Err(e) if e.starts_with("HTTP 404") => {}
+                Err(e) => crate::config::log(format!("текст {track_id} ({format}): {e}")),
             }
         }
+        if lrclib_enabled() {
+            if let Some(l) = self.lrclib_lyrics(track_id) {
+                return Ok(l);
+            }
+        }
+        Ok(Lyrics::default())
+    }
+
+    fn yandex_lyrics(&self, track_id: &str, format: &str) -> Res<Lyrics> {
+        let mut out = Lyrics::default();
+        let ts = now().as_secs().to_string();
+        let sg = sign(&format!("{track_id}{ts}"))?;
+        let v = self.get(
+            &format!("/tracks/{track_id}/lyrics"),
+            &[("format", format), ("timeStamp", &ts), ("sign", &sg)],
+        )?;
+        let url = v.get("downloadUrl").and_then(|u| u.as_str()).ok_or("нет ссылки на текст")?;
+        let (status, text) = self.send_text(self.http.get(url))?;
+        if !status.is_success() {
+            return Err(format!("текст: HTTP {status}"));
+        }
+        if yandex_paywall(&text) {
+            return Ok(Lyrics::default());
+        }
+        out.writers = v
+            .get("writers")
+            .and_then(|w| w.as_array())
+            .map(|w| w.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))
+            .unwrap_or_default();
+        out.source = v.pointer("/major/prettyName").and_then(|m| m.as_str()).unwrap_or("").to_string();
+        if format == "LRC" {
+            out.synced = parse_lrc(&text);
+        } else {
+            out.text = text.lines().map(|l| l.trim_end().to_string()).collect();
+        }
         Ok(out)
+    }
+
+    fn lrclib_fetch(&self, path: &str, params: &[(String, String)]) -> Option<Value> {
+        let mut url = reqwest::Url::parse(&format!("https://lrclib.net/api/{path}")).ok()?;
+        {
+            let mut query = url.query_pairs_mut();
+            for (key, value) in params {
+                query.append_pair(key, value);
+            }
+        }
+        let (status, text) = self
+            .send_text(
+                self.http
+                    .get(url)
+                    .timeout(std::time::Duration::from_secs(5))
+                    .header("Lrclib-Client", "yamusic-rs"),
+            )
+            .ok()?;
+        if !status.is_success() {
+            return None;
+        }
+        serde_json::from_str(&text).ok()
+    }
+
+    fn lrclib_lyrics(&self, track_id: &str) -> Option<Lyrics> {
+        let track = self.tracks(&[track_id.to_string()]).ok()?.into_iter().next()?;
+        let artist = track.artist_list.first().map(|a| a.name.as_str()).unwrap_or("");
+        if track.title.is_empty() || artist.is_empty() || track.duration_ms == 0 {
+            return None;
+        }
+        let duration = ((track.duration_ms as f64 / 1000.0).round() as u64).to_string();
+        let mut records: Vec<LrclibRecord> = Vec::new();
+
+        // 1. Точный запрос: название, исполнитель, альбом и длительность.
+        let mut exact: Vec<(String, String)> = vec![
+            ("track_name".into(), track.title.clone()),
+            ("artist_name".into(), artist.to_string()),
+            ("duration".into(), duration),
+        ];
+        if !track.album_title.is_empty() {
+            exact.push(("album_name".into(), track.album_title.clone()));
+        }
+        if let Some(v) = self.lrclib_fetch("get", &exact) {
+            if let Ok(r) = serde_json::from_value(v) {
+                records.push(r);
+            }
+        }
+        if let Some(r) = lrclib_best(&records, &track) {
+            return Some(lrclib_convert(r));
+        }
+
+        // 2. Поиск по исполнителю и названию.
+        let mut search: Vec<(String, String)> = vec![
+            ("track_name".into(), track.title.clone()),
+            ("artist_name".into(), artist.to_string()),
+        ];
+        if let Some(v) = self.lrclib_fetch("search", &search) {
+            records.extend(lrclib_records(v));
+        }
+        if let Some(r) = lrclib_best(&records, &track) {
+            return Some(lrclib_convert(r));
+        }
+
+        // 3. Только по названию: у LRCLib исполнители часто записаны иначе.
+        search.truncate(1);
+        if let Some(v) = self.lrclib_fetch("search", &search) {
+            records.extend(lrclib_records(v));
+        }
+        lrclib_best(&records, &track).map(lrclib_convert)
     }
 
     /// Участники записи для окна «О треке».

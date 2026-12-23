@@ -1,5 +1,6 @@
 //! Модели данных и разбор JSON-ответов API Яндекс Музыки.
 
+use serde::Deserialize;
 use serde_json::Value;
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -249,6 +250,7 @@ pub struct Collection {
     pub likes_count: u64,
     pub likes_cover: Option<String>,
     pub likes_preview: Vec<Track>,
+    pub dislikes_preview: Vec<Track>,
     pub top_artists: Arc<[TopArtist]>,
     pub playlist_tabs: Arc<[(String, Vec<Playlist>)]>,
     pub album_tabs: Arc<[(String, Vec<Album>)]>,
@@ -351,6 +353,28 @@ pub struct Lyrics {
     pub source: String,
     pub text: Vec<String>,
     pub writers: String,
+}
+
+/// Запись из открытой базы LRCLib. Используется как fallback, когда сервер не отдал свой текст.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LrclibRecord {
+    #[serde(default)]
+    pub(super) id: u64,
+    #[serde(default)]
+    pub(super) track_name: String,
+    #[serde(default)]
+    pub(super) artist_name: String,
+    #[serde(default)]
+    pub(super) album_name: String,
+    #[serde(default)]
+    pub(super) duration: f64,
+    #[serde(default)]
+    pub(super) instrumental: bool,
+    #[serde(default)]
+    pub(super) plain_lyrics: Option<String>,
+    #[serde(default)]
+    pub(super) synced_lyrics: Option<String>,
 }
 
 /// Что окно «О треке» берёт из `full-info`: описание и альбом (подкаст, книга).
@@ -626,6 +650,10 @@ pub fn parse_track(v: &Value) -> Option<Track> {
     let album = v.get("albums").and_then(|a| a.as_array()).and_then(|a| a.first());
     let li = v.get("lyricsInfo");
     let flag = |k: &str| li.and_then(|l| l.get(k)).and_then(|x| x.as_bool()).unwrap_or(false);
+    let music = ["isPodcast", "isAudiobook", "isUGC"]
+        .iter()
+        .all(|k| v.get(*k).and_then(|x| x.as_bool()) != Some(true))
+        && matches!(v.get("type").and_then(|x| x.as_str()), None | Some("music") | Some("track"));
     Some(Track {
         queue_index: usize::MAX,
         playlist_slot: None,
@@ -640,7 +668,9 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         cutout: v.pointer("/cutoutCover/uri").and_then(|c| c.as_str()).map(String::from),
         explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
             || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
-        lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics"),
+        // С LRCLib кнопка текста нужна даже когда сервер вернул
+        // `hasAvailable*Lyrics: false` — текст попробуем найти сами.
+        lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics") || (super::lrclib_lyrics() && music),
         best: album
             .and_then(|a| a.get("bests"))
             .and_then(Value::as_array)
@@ -817,8 +847,15 @@ pub(super) fn parse_batch(v: &Value, session: String) -> Res<Batch> {
     let batch_id = str_of(v, "batchId");
     let mut tracks = Vec::new();
     let mut liked = Vec::new();
+    let mut only_promo = true;
     for it in v.get("sequence").and_then(|s| s.as_array()).into_iter().flatten() {
-        if let Some(mut t) = it.get("track").and_then(parse_track) {
+        let Some(raw) = it.get("track") else { continue };
+        // Рекламные вставки в рекомендациях не добавляем в очередь и не отправляем в фидбек.
+        if raw.get("title").and_then(|t| t.as_str()) == Some("Промокод Upgrade") {
+            continue;
+        }
+        only_promo = false;
+        if let Some(mut t) = parse_track(raw) {
             t.batch_id = batch_id.clone();
             if it.get("liked").and_then(|x| x.as_bool()) == Some(true) {
                 liked.push(t.id.clone());
@@ -827,7 +864,11 @@ pub(super) fn parse_batch(v: &Value, session: String) -> Res<Batch> {
         }
     }
     if tracks.is_empty() {
-        return Err("волна вернула пустой список".into());
+        return Err(if only_promo {
+            "волна вернула только рекламные записи — попробуйте обновить её позже".into()
+        } else {
+            "волна вернула пустой список".into()
+        });
     }
     Ok(Batch { tracks, liked, batch_id, session, seeds: Vec::new() })
 }
@@ -1120,7 +1161,110 @@ pub(super) fn results<T>(v: &Value, key: &str, f: fn(&Value) -> Option<T>) -> Ve
         .unwrap_or_default()
 }
 
-/// LRC как у оригинала: берётся первая метка строки, конец строки — метка следующей.
+/// Метка `[мм:сс.сс]` или `[чч:мм:сс.сс]` в секундах.
+fn lrc_stamp(content: &str) -> Option<f32> {
+    let parts: Vec<&str> = content.split(':').collect();
+    let (h, m, sec) = match parts.len() {
+        2 => ("0", parts[0], parts[1]),
+        3 => (parts[0], parts[1], parts[2]),
+        _ => return None,
+    };
+    let h: f32 = h.replace(',', ".").parse().ok()?;
+    let m: f32 = m.replace(',', ".").parse().ok()?;
+    let sec = sec.replace(',', ".");
+    let (whole, frac) = sec.split_once('.').unwrap_or((&sec, ""));
+    let whole: f32 = if whole.is_empty() { 0.0 } else { whole.parse().ok()? };
+    let frac: f32 = if frac.is_empty() { 0.0 } else { format!("0.{frac}").parse().ok()? };
+    Some(h * 3600.0 + m * 60.0 + whole + frac)
+}
+
+/// LRCLib часто присылает word-sync теги `<00:12.34>` прямо внутри строки. Плееру они не нужны:
+/// «рулетка» работает по строчным таймкодам, а теги были бы видны как мусор в тексте.
+fn strip_word_tags(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '<' {
+            out.push(c);
+            continue;
+        }
+        let mut inner = String::new();
+        let mut closed = false;
+        for c2 in chars.by_ref() {
+            if c2 == '>' {
+                closed = true;
+                break;
+            }
+            inner.push(c2);
+        }
+        let word_tag = closed
+            && inner.contains(':')
+            && inner.chars().all(|x| x.is_ascii_digit() || matches!(x, ':' | '.' | ','));
+        if word_tag {
+            continue;
+        }
+        out.push('<');
+        out.push_str(&inner);
+        if closed {
+            out.push('>');
+        }
+    }
+    out
+}
+
+/// Приводит LRC к тому виду, который понимает наш `SyncLyrics`: одна метка `[мм:сс.сс]`
+/// в начале строки, без enhanced-тегов, метаданных и лишних меток подряд.
+fn lrc_line(raw: &str) -> Option<(f32, String, bool)> {
+    let clean = strip_word_tags(raw.trim_start_matches('\u{feff}'));
+    let mut stamp = None;
+    let mut text = String::with_capacity(clean.len());
+    let mut chars = clean.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '[' {
+            text.push(c);
+            continue;
+        }
+        let mut inner = String::new();
+        let mut closed = false;
+        for c2 in chars.by_ref() {
+            if c2 == ']' {
+                closed = true;
+                break;
+            }
+            inner.push(c2);
+        }
+        if closed {
+            if let Some(t) = lrc_stamp(&inner) {
+                if stamp.is_none() {
+                    stamp = Some(t);
+                }
+            }
+        } else {
+            text.push('[');
+            text.push_str(&inner);
+        }
+    }
+    let had_space = text.chars().any(char::is_whitespace);
+    Some((stamp?, text.trim().to_string(), had_space))
+}
+
+fn sanitize_lrc(text: &str) -> String {
+    text.lines()
+        .filter_map(lrc_line)
+        .map(|(from, line, had_space)| {
+            // Пустая строка с пробелом — пауза между фразами; без пробела метку
+            // оставляем на месте как конец предыдущей строки, но в модель не добавляем.
+            let line = if line.is_empty() && had_space { " " } else { &line };
+            let min = (from / 60.0).floor() as u32;
+            let sec = from - min as f32 * 60.0;
+            format!("[{min:02}:{sec:05.2}]{line}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// LRC как у оригинала: берётся первая метка строки, конец строки — метка следующей
+/// (в том числе пустой `[мм:сс.сс]` без текста), у последней конца может не быть.
 pub(super) fn parse_lrc(text: &str) -> Vec<SyncLine> {
     fn stamp(line: &str) -> Option<(f32, &str)> {
         let rest = line.trim_start().strip_prefix('[')?;
@@ -1130,13 +1274,176 @@ pub(super) fn parse_lrc(text: &str) -> Vec<SyncLine> {
         let sec: f32 = if sec.is_empty() { 0.0 } else { sec.parse().ok()? };
         Some((m * 60.0 + sec, &rest[end + 1..]))
     }
-    let tagged: Vec<(f32, &str)> = text.lines().filter_map(stamp).collect();
+    let clean = sanitize_lrc(text);
+    let tagged: Vec<(f32, &str)> = clean.lines().filter_map(stamp).collect();
     let mut out = Vec::new();
     for (i, (from, rest)) in tagged.iter().enumerate() {
         if rest.is_empty() {
             continue;
         }
         out.push(SyncLine { from: *from, to: tagged.get(i + 1).map(|n| n.0), text: rest.trim().to_string() });
+    }
+    out
+}
+
+/// Сервер иногда отвечает 200 с короткой служебной плашкой вместо текста: такой ответ
+/// уходит в fallback, а не показывается пользователю как синхронный текст.
+pub(super) fn yandex_paywall(text: &str) -> bool {
+    let low = text.to_lowercase();
+    const MARKS: [&str; 5] = [
+        "подключите подписку",
+        "подписку на плюс",
+        "оформите подписку",
+        "чтобы видеть тексты песен",
+        "тексты песен доступны по подписке",
+    ];
+    if !MARKS.iter().any(|m| low.contains(m)) {
+        return false;
+    }
+    // Настоящий текст не состоит из одной короткой строки с «концом» на 59:59.
+    let meaningful = text.lines().filter(|l| !l.trim().is_empty()).count();
+    meaningful <= 2 && text.chars().count() < 200
+}
+
+/// Сравнение названий без регистра и пунктуации; `ё` приравнивается к `е`.
+fn lrclib_norm(s: &str) -> String {
+    let folded: String = s
+        .chars()
+        .map(|c| match c {
+            'ё' | 'Ё' => 'е',
+            'é' | 'É' | 'è' | 'È' | 'ê' | 'Ê' => 'e',
+            'à' | 'À' => 'a',
+            _ => c,
+        })
+        .collect();
+    folded
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+struct LrclibCandidate {
+    rec: LrclibRecord,
+    score: i32,
+    artist: bool,
+    title: bool,
+    duration_diff: Option<f32>,
+}
+
+/// Скоринг кандидата: чтобы не подхватить чужую песню с таким же названием, исполнитель
+/// и длительность важны не меньше самого текста.
+fn lrclib_score(rec: &LrclibRecord, track: &Track) -> LrclibCandidate {
+    let name = lrclib_norm(&rec.track_name);
+    let mut titles = vec![lrclib_norm(&track.title)];
+    if !track.version.is_empty() {
+        let with_version = lrclib_norm(&format!("{} {}", track.title, track.version));
+        if !titles.contains(&with_version) {
+            titles.push(with_version);
+        }
+    }
+    let mut title = false;
+    let mut score = 0;
+    if titles.iter().any(|t| t == &name) {
+        title = true;
+        score += 100;
+    } else if !name.is_empty() && titles.iter().any(|t| !t.is_empty() && (t.contains(&name) || name.contains(t))) {
+        score += 40;
+    }
+
+    let record_artist = lrclib_norm(&rec.artist_name);
+    let artists: Vec<String> = track
+        .artist_list
+        .iter()
+        .map(|a| lrclib_norm(&a.name))
+        .filter(|a| !a.is_empty())
+        .collect();
+    let artist = !record_artist.is_empty() && artists.iter().any(|a| a == &record_artist);
+    if artist {
+        score += 60;
+    } else if artists.iter().any(|a| {
+        !record_artist.is_empty() && (a.contains(&record_artist) || record_artist.contains(a))
+    }) {
+        score += 25;
+    }
+
+    if !track.album_title.is_empty() && lrclib_norm(&track.album_title) == lrclib_norm(&rec.album_name) {
+        score += 20;
+    }
+
+    let duration_diff = if rec.duration > 0.0 {
+        let diff = (rec.duration - track.duration_ms as f64 / 1000.0).abs() as f32;
+        if diff <= 2.0 {
+            score += 40;
+        } else if diff <= 5.0 {
+            score += 25;
+        } else if diff <= 10.0 {
+            score += 10;
+        } else {
+            score -= diff.min(60.0) as i32;
+        }
+        Some(diff)
+    } else {
+        None
+    };
+
+    let synced = rec.synced_lyrics.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let plain = rec.plain_lyrics.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if synced {
+        score += 40; // настоящие таймкоды важнее обычного текста
+    } else if plain {
+        score += 20;
+    } else {
+        score -= 200;
+    }
+    LrclibCandidate { rec: rec.clone(), score, artist, title, duration_diff }
+}
+
+fn lrclib_ok(c: &LrclibCandidate) -> bool {
+    if c.artist {
+        c.score >= 40
+    } else {
+        // Без совпадения исполнителя берём только точное название и близкую длительность.
+        c.title && c.duration_diff.is_some_and(|d| d <= 5.0) && c.score >= 100
+    }
+}
+
+pub(super) fn lrclib_best(records: &[LrclibRecord], track: &Track) -> Option<LrclibRecord> {
+    let mut seen: Vec<u64> = Vec::new();
+    let mut best: Option<LrclibCandidate> = None;
+    for rec in records {
+        if rec.instrumental || seen.contains(&rec.id) {
+            continue;
+        }
+        seen.push(rec.id);
+        let candidate = lrclib_score(rec, track);
+        if !lrclib_ok(&candidate) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| candidate.score > b.score) {
+            best = Some(candidate);
+        }
+    }
+    best.map(|c| c.rec)
+}
+
+pub(super) fn lrclib_records(v: Value) -> Vec<LrclibRecord> {
+    v.as_array()
+        .map(|a| a.iter().filter_map(|x| serde_json::from_value(x.clone()).ok()).collect())
+        .unwrap_or_default()
+}
+
+pub(super) fn lrclib_convert(rec: LrclibRecord) -> Lyrics {
+    let mut out = Lyrics::default();
+    out.source = "LRCLib".into();
+    if let Some(s) = rec.synced_lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.synced = parse_lrc(s);
+    }
+    if let Some(s) = rec.plain_lyrics.as_deref().filter(|s| !s.trim().is_empty()) {
+        out.text = s.lines().map(|l| l.trim_end().to_string()).collect();
     }
     out
 }
@@ -1331,5 +1638,69 @@ mod tests {
         assert!(items[1].to_card().round);
         assert_eq!(items[2].to_card().target, "album:15");
         assert_eq!(items[2].to_card().kind, "podcast");
+    }
+
+    #[test]
+    fn lrc_cleans_word_tags_and_hours() {
+        let l = parse_lrc("\u{feff}[ar:Someone]\n[00:12.34]При<00:12.50>вет\n[01:02:03.45]Конец\n");
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].text, "Привет");
+        assert!((l[0].from - 12.34).abs() < 0.01);
+        assert!((l[1].from - 3723.45).abs() < 0.01);
+    }
+
+    #[test]
+    fn lrclib_names_are_folded() {
+        assert_eq!(lrclib_norm("Глюк'oZa — Éclair"), "глюк oza eclair");
+    }
+
+    #[test]
+    fn yandex_paywall_is_not_lyrics() {
+        let promo = "[00:01.00] Подключите подписку на Плюс, чтобы видеть тексты песен  \n[59:59.59] ";
+        assert!(yandex_paywall(promo));
+        assert!(!yandex_paywall("[00:12.34] Привет\n[00:15.00] Мир"));
+    }
+
+    #[test]
+    fn wave_skips_upgrade_promo() {
+        let batch = parse_batch(
+            &json!({
+                "batchId": "b",
+                "sequence": [
+                    {"track": {"id": 1, "title": "Промокод Upgrade"}},
+                    {"track": {"id": 2, "title": "Обычный трек"}},
+                ],
+            }),
+            String::new(),
+        )
+        .unwrap();
+        assert_eq!(batch.tracks.len(), 1);
+        assert_eq!(batch.tracks[0].id, "2");
+
+        let promo_only = json!({"batchId": "b", "sequence": [{"track": {"id": 1, "title": "Промокод Upgrade"}}]});
+        assert!(parse_batch(&promo_only, String::new()).is_err());
+    }
+
+    #[test]
+    fn lrclib_record_reads_camel_case() {
+        // LRCLib отвечает `trackName`/`syncedLyrics`, а не `track_name`/`synced_lyrics`.
+        let r: LrclibRecord = serde_json::from_value(json!({
+            "id": 33004016,
+            "trackName": "ЧЕТЫРЕ УКРАИНКИ",
+            "artistName": "MORGENSTERN",
+            "albumName": "ЧЕТЫРЕ УКРАИНКИ",
+            "duration": 123.0,
+            "instrumental": false,
+            "plainLyrics": "Слава, что ты сделал?",
+            "syncedLyrics": "[00:09.36] Слава, что ты сделал?\n"
+        }))
+        .unwrap();
+        assert_eq!(r.id, 33004016);
+        assert_eq!(r.track_name, "ЧЕТЫРЕ УКРАИНКИ");
+        assert_eq!(r.artist_name, "MORGENSTERN");
+        assert_eq!(r.album_name, "ЧЕТЫРЕ УКРАИНКИ");
+        assert_eq!(r.duration, 123.0);
+        assert_eq!(r.plain_lyrics.as_deref(), Some("Слава, что ты сделал?"));
+        assert_eq!(r.synced_lyrics.as_deref(), Some("[00:09.36] Слава, что ты сделал?\n"));
     }
 }

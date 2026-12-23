@@ -15,7 +15,9 @@ pub mod ynison;
 pub mod landing_classic;
 
 pub use catalog::genre_names;
-pub use client::{iso_now, set_lang, Api, StreamUrl, CLASSIC, QUALITY, STOPPED};
+pub use client::{
+    iso_now, lrclib_lyrics, plus_unlock, set_lang, unwrap_result, Api, StreamInfo, StreamUrl, AUTO_LIKE, CLASSIC, DESKTOP_CODECS, DESKTOP_SIGN_KEY, LRCLIB_LYRICS, QUALITY, SIGN_KEY, STOPPED, UNLOCK_PLUS,
+};
 pub use collection::{Upload, ADD_TO_END, UPLOAD_LIMIT};
 pub use types::{
     album_card, album_kind_word, artist_card, pic, pic_wide, playlist_card, Account, Album, AlbumAbout, Artist, ArtistFull, Batch, Card, Collection,
