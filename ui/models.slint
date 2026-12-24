@@ -25,6 +25,7 @@ export struct TrackItem {
     duration: string,
     cover: image,
     explicit: bool,
+    uncensored: bool,
     best: bool,
     available: bool,
     artist-names: [string],
@@ -70,6 +71,7 @@ export struct CardItem {
     year: string,
     likes: string,
     explicit: bool,
+    uncensored: bool,
     // Подборки: три обложки веером.
     cover2: image,
     cover3: image,

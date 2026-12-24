@@ -1,6 +1,6 @@
 // Строки треков классического интерфейса и шапка колонок (шаблоны Tracks из разметки 4.54).
 
-import { Cover, Icon, ArtistLinks } from "widgets.slint";
+import { Cover, Icon, ArtistLinks, UncensorMark } from "widgets.slint";
 import { App, T } from "state.slint";
 import { TrackItem } from "models.slint";
 import { Classic, ClassicLabel, CIcons, CommandButton, PlayingDot, PlayBadge } from "classic_base.slint";
@@ -177,6 +177,10 @@ export component ClassicTrack inherits Rectangle {
         if root.item.explicit: Rectangle {
             width: 19px;
             ExplicitMark { x: 8px; }
+        }
+        if App.uncensor && root.item.uncensored: Rectangle {
+            width: 42px;
+            UncensorMark { x: 6px; size: 16px; }
         }
     }
 

@@ -1,7 +1,7 @@
 // Строки: трек, заголовок блока, вкладка, позиция чарта.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, UncensorMark, Label } from "widgets.slint";
 import { App } from "state.slint";
 import { TrackItem, ChartRow } from "models.slint";
 
@@ -157,6 +157,7 @@ export component TrackRow inherits TouchArea {
             clicked => { root.play(); }
         }
         if item.explicit: ExplicitMark { y: -1px; }
+        if App.uncensor && item.uncensored: UncensorMark { y: -1px; }
         Rectangle { horizontal-stretch: 1; }
     }
     // Дата выпуска (`PodcastMeta`): «Сегодня» и «Вчера» цветом `primary-default` (`soonDate`).
@@ -405,6 +406,7 @@ export component AlbumTrackRow inherits Rectangle {
             changed has-hover => { root.version-hover = self.has-hover; }
         }
         if item.explicit: ExplicitMark { y: 1px; }
+        if App.uncensor && item.uncensored: UncensorMark { y: 1px; }
         Rectangle { horizontal-stretch: 1; }
     }
     if root.has-best-mark: Best { x: parent.width - 151px; }

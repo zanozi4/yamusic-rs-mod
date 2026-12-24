@@ -51,6 +51,13 @@ pub static AUTO_LIKE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// Тексты из LRCLib, когда Яндекс не отдаёт их.
 pub static LRCLIB_LYRICS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Подмена зацензуренных треков оригиналами из открытого каталога.
+pub static UNCENSOR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn uncensor_enabled() -> bool {
+    UNCENSOR.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn plus_unlock() -> bool {
     UNLOCK_PLUS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -282,6 +289,7 @@ impl StreamUrl {
         let codec = match &self.again {
             Again::Variant(key) => key.codec.as_str(),
             Again::File { codec, .. } | Again::Desktop { codec, .. } => codec.as_str(),
+            Again::Direct => "mp3",
         };
         codec.eq_ignore_ascii_case("flac") || codec.eq_ignore_ascii_case("flac-mp4")
     }
@@ -294,6 +302,8 @@ enum Again {
     File { quality: &'static str, codec: String },
     /// Десктопный get-file-info с тем же набором кодеков.
     Desktop { quality: &'static str, codecs: &'static str, codec: String },
+    /// Прямая внешняя ссылка (замена из каталога).
+    Direct,
 }
 
 /// Ответ `account/experiments/details` → имена экспериментов с группой `on`.
@@ -493,6 +503,16 @@ impl Api {
 
     /// Что играть и его формат («FLAC», «MP3 320»). При «Превосходном» качестве — lossless.
     pub(crate) fn stream_url(&self, track_id: &str, quality: u8) -> Res<StreamUrl> {
+        if let Some(r) = super::uncensor::replacement_for(track_id) {
+            crate::config::log(format!("uncensor: track {track_id} -> replacement url"));
+            return Ok(StreamUrl {
+                url: r.url,
+                format: "MP3".into(),
+                key: None,
+                codec: "mp3".into(),
+                again: Again::Direct,
+            });
+        }
         if plus_unlock() {
             let q = if quality == 0 { "lossless" } else { "nq" };
             match self.file_info_player(track_id, q, DESKTOP_CODECS) {
@@ -557,6 +577,7 @@ impl Api {
                 }
                 Ok(info.url)
             }
+            Again::Direct => Ok(link.url.clone()),
         }
     }
 

@@ -608,6 +608,49 @@ export component ExplicitMark inherits Rectangle {
     }
 }
 
+/// Метка оригинала из базы замен (при включённом FckCensor).
+export component UncensorMark inherits Rectangle {
+    in property <brush> ink: Theme.controls-color-primary-text-enabled;
+    in property <length> size: 18px;
+    width: root.size * 2.1;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: #ffffff14;
+    border-width: 1px;
+    border-color: #ffffff40;
+    Label {
+        width: parent.width;
+        height: parent.height;
+        text: "ОРИГ";
+        overflow: elide;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: root.size * 0.46;
+        font-weight: 700;
+        color: root.ink;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        changed has-hover => {
+            if self.has-hover {
+                App.hint-text = "Оригинал из базы замен";
+                App.hint-x = root.absolute-position.x + root.width / 2;
+                App.hint-y = root.absolute-position.y;
+                App.hint-open = true;
+            } else {
+                App.hint-text = "Возрастное ограничение 18+";
+                App.hint-open = false;
+            }
+        }
+        clicked => {
+            App.hint-text = "Оригинал из базы замен";
+            App.hint-x = root.absolute-position.x + root.width / 2;
+            App.hint-y = root.absolute-position.y;
+            App.hint-open = true;
+        }
+    }
+}
+
 export component NavCircle inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;

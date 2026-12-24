@@ -36,6 +36,7 @@ impl Ctx {
         app.set_track_about_title(t.title.clone().into());
         app.set_track_about_version(t.version.clone().into());
         app.set_track_about_explicit(t.explicit);
+        app.set_track_about_uncensored(app.get_uncensor() && (t.uncensored || yamusic_core::api::uncensor::is_uncensored_id(&t.id)));
         // Как у оригинала, пока грузится: заглушка трека (только у выпуска и главы — у обычного
         // трека из `full-info` ничего, кроме шапки, не показывается, а шапка уже известна) и
         // заглушка участников.

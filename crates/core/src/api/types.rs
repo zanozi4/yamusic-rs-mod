@@ -83,6 +83,8 @@ pub struct Track {
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub cutout: Option<String>,
     pub explicit: bool,
+    /// Трек подменён оригиналом из каталога замен.
+    pub uncensored: bool,
     pub lyrics: bool,
     /// Популярный трек альбома (`bests`): у оригинала молния в строке.
     pub best: bool,
@@ -437,6 +439,7 @@ pub struct Card {
     pub covers: Vec<String>,
     pub round: bool,
     pub explicit: bool,
+    pub uncensored: bool,
     /// album:ID, playlist:UID:KIND, artist:ID, tag:ID
     pub target: String,
     /// Тип альбома (`podcast`, `audiobook`, …), у остальных карточек пусто.
@@ -640,7 +643,10 @@ pub(super) fn playlist_remove_index(list: &Value, track: &Track) -> Res<usize> {
 }
 
 pub fn parse_track(v: &Value) -> Option<Track> {
-    if v.get("available").and_then(|x| x.as_bool()) == Some(false) {
+    let id_preview = s(v.get("id")).or_else(|| s(v.get("realId")));
+    let has_replacement = id_preview.as_deref().is_some_and(super::uncensor::has_replacement);
+    let has_patch = id_preview.as_deref().is_some_and(super::uncensor::has_track_patch);
+    if v.get("available").and_then(|x| x.as_bool()) == Some(false) && !(has_replacement || has_patch) {
         return None;
     }
     let id = s(v.get("id"))?;
@@ -668,6 +674,7 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         cutout: v.pointer("/cutoutCover/uri").and_then(|c| c.as_str()).map(String::from),
         explicit: v.get("contentWarning").and_then(|c| c.as_str()) == Some("explicit")
             || v.get("explicit").and_then(|c| c.as_bool()).unwrap_or(false),
+        uncensored: has_replacement || has_patch,
         // С LRCLib кнопка текста нужна даже когда сервер вернул
         // `hasAvailable*Lyrics: false` — текст попробуем найти сами.
         lyrics: flag("hasAvailableSyncLyrics") || flag("hasAvailableTextLyrics") || (super::lrclib_lyrics() && music),
@@ -687,6 +694,7 @@ pub fn parse_track(v: &Value) -> Option<Track> {
         remember_position: v.get("rememberPosition").and_then(Value::as_bool).unwrap_or(false),
         stream_progress: v.pointer("/streamProgress/endPositionSec").and_then(Value::as_f64).map(|s| s as f32),
     })
+    .map(|mut t| { super::uncensor::apply_track_patch(&mut t); t })
 }
 
 /// День по местному времени из даты ISO 8601 с поясом; без времени — как есть.
@@ -796,6 +804,7 @@ pub(super) fn parse_album(v: &Value) -> Option<Album> {
             })
         }),
     })
+    .map(|mut a| { super::uncensor::apply_album_patch(&mut a); a })
 }
 
 fn label_id(id: &Value) -> Option<NonZeroU64> {
@@ -889,6 +898,7 @@ pub fn album_card(a: &Album) -> Card {
         covers: a.cover.iter().cloned().collect(),
         round: false,
         explicit: false,
+        uncensored: super::uncensor::album_patch(&a.id).is_some(),
         target: target::album(&a.id),
         kind: a.kind.clone(),
         lines: Default::default(),
@@ -908,6 +918,7 @@ pub fn playlist_card(p: &Playlist) -> Card {
         covers: p.covers.clone(),
         round: false,
         explicit: false,
+        uncensored: false,
         target: target::playlist(&p.uid, &p.kind),
         kind: String::new(),
         lines: [p.description.clone(), track_count(p.track_count)],
@@ -923,6 +934,7 @@ pub fn artist_card(a: &Artist) -> Card {
         covers: a.cover.iter().cloned().collect(),
         round: true,
         explicit: false,
+        uncensored: false,
         target: target::artist(&a.id),
         kind: String::new(),
         lines: [track_count(a.tracks), super::catalog::genre_names(&a.genres)],
@@ -946,6 +958,7 @@ pub(super) fn release_card(v: &Value) -> Option<Card> {
         covers: a.cover.iter().cloned().collect(),
         round: false,
         explicit: false,
+        uncensored: super::uncensor::album_patch(&a.id).is_some(),
         target: target::album(&a.id),
         kind: a.kind.clone(),
         lines: Default::default(),
@@ -1025,6 +1038,7 @@ fn track_card(t: &Track) -> Card {
         covers: t.cover.iter().cloned().collect(),
         round: false,
         explicit: t.explicit,
+        uncensored: t.uncensored,
         target: match &t.album_id {
             Some(a) => format!("track:{}:{a}", t.id),
             None => format!("track:{}", t.id),
@@ -1049,6 +1063,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 covers: a.cover.iter().cloned().collect(),
                 round: false,
                 explicit: explicit(&v),
+                uncensored: super::uncensor::album_patch(&a.id).is_some(),
                 target: target::album(&a.id),
                 kind: a.kind.clone(),
                 lines: Default::default(),
@@ -1065,6 +1080,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 covers: p.covers.clone(),
                 round: false,
                 explicit: false,
+                uncensored: false,
                 target: target::playlist(&p.uid, &p.kind),
                 kind: String::new(),
                 lines: Default::default(),
@@ -1080,6 +1096,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 covers: a.cover.iter().cloned().collect(),
                 round: true,
                 explicit: false,
+                uncensored: false,
                 target: target::artist(&a.id),
                 kind: String::new(),
                 lines: Default::default(),
@@ -1098,6 +1115,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 .unwrap_or_default(),
             round: false,
             explicit: false,
+            uncensored: false,
             target: d.pointer("/action/weblink").and_then(|w| w.as_str()).map(super::landing::web_target).unwrap_or_default(),
             kind: String::new(),
             lines: Default::default(),

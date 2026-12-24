@@ -1,7 +1,7 @@
 // Карточки и горизонтальные полки с прокруткой стрелками.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Pic, ExplicitMark, CircleButton, CarouselMemory, Label } from "widgets.slint";
+import { Icons, Icon, Cover, Pic, ExplicitMark, UncensorMark, CircleButton, CarouselMemory, Label } from "widgets.slint";
 import { App } from "state.slint";
 import { CardItem, PlaylistCardAction, PlaylistCardState } from "models.slint";
 import { BlockHeader } from "rows.slint";
@@ -160,6 +160,7 @@ export component CardTile inherits Rectangle {
             }
         }
         if item.explicit: ExplicitMark { y: -1px; }
+        if App.uncensor && item.uncensored: UncensorMark { y: -1px; }
     }
     if !mix && item.subtitle != "": Label {
         y: size + 27px;

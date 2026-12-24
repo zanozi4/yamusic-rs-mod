@@ -1,7 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey, Label } from "widgets.slint";
+import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, UncensorMark, FadeOnKey, Label } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
 
@@ -135,6 +135,7 @@ export component PlayerBar inherits Rectangle {
                         color: #ffffff80;
                     }
                     if App.track-explicit: ExplicitMark { y: 1px; ink: #ffffff80; }
+                    if App.uncensor && App.track-uncensored: UncensorMark { y: 1px; ink: #ffffffb3; }
                     more := Rectangle {
                         width: 36px;
                         height: 20px;

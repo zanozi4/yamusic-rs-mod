@@ -2,7 +2,7 @@
 
 use reqwest::Method;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
@@ -121,18 +121,67 @@ impl Api {
             v.sort_by_key(|c| std::cmp::Reverse(c.year.get(..4).and_then(|y| y.parse::<u32>().ok()).unwrap_or(0)));
             v
         };
+
+        let mut studio = by_year(block("artist-studio-albums"));
+        let albums = by_year(block("artist-albums"));
+        let mut popular: Vec<Track> = tracks.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).take(if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 }).collect()).unwrap_or_default();
+
+        // Вставки из каталога замен: альбомы и популярные треки «призрачных» исполнителей.
+        let limit = if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 };
+        let album_ids: Vec<String> = crate::api::uncensor::artist_album_insertions(id)
+            .into_iter().map(|x| x.release_id).collect();
+        if !album_ids.is_empty() {
+            let mut cards = Vec::new();
+            if let Ok(v) = self.get("/albums", &[("album-ids", &album_ids.join(","))]) {
+                cards.extend(v.as_array().into_iter().flatten().filter(|x| x.get("error").is_none()).filter_map(parse_album).map(|a| album_card(&a)));
+            }
+            for aid in &album_ids {
+                if !cards.iter().any(|c| c.target == super::target::album(aid)) {
+                    if let Some(a) = crate::api::uncensor::synthetic_album(aid) {
+                        cards.push(album_card(&a));
+                    }
+                }
+            }
+            for c in cards.into_iter().rev() {
+                if !studio.iter().any(|x| x.target == c.target) && !albums.iter().any(|x| x.target == c.target) {
+                    studio.insert(0, c);
+                }
+            }
+        }
+        if popular.len() < limit {
+            let ins = crate::api::uncensor::artist_insertions_with_index(id);
+            let have: HashSet<String> = popular.iter().map(|t| t.id.clone()).collect();
+            let missing: Vec<String> = ins.iter()
+                .filter(|x| !have.contains(&x.release_id) && crate::api::uncensor::album_patch(&x.release_id).is_none())
+                .map(|x| x.release_id.clone())
+                .collect();
+            if !missing.is_empty() {
+                if let Ok(fetched) = self.tracks(&missing) {
+                    let by_id: HashMap<String, Track> = fetched.into_iter().map(|t| (t.id.clone(), t)).collect();
+                    for x in ins {
+                        if popular.len() >= limit { break; }
+                        if let Some(t) = by_id.get(&x.release_id) {
+                            if !popular.iter().any(|p| p.id == t.id) {
+                                popular.push(t.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Ok(ArtistFull {
             id: a.id.clone(),
             name: a.name.clone(),
             cover: a.cover.clone(),
             color: a.color,
             listeners: info.pointer("/stats/lastMonthListeners").and_then(|x| x.as_u64()),
-            popular: tracks.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).take(if CLASSIC.load(Ordering::Relaxed) { 10 } else { 5 }).collect()).unwrap_or_default(),
+            popular,
             familiar_tracks: fam.pointer("/collection/trackCount").and_then(|x| x.as_u64()).unwrap_or(0)
                 + fam.pointer("/wave/trackCount").and_then(|x| x.as_u64()).unwrap_or(0),
             familiar_albums: fam.pointer("/collection/albumCount").and_then(|x| x.as_u64()).unwrap_or(0),
-            studio: by_year(block("artist-studio-albums")),
-            albums: by_year(block("artist-albums")),
+            studio: by_year(studio),
+            albums: by_year(albums),
             playlists: block("artist-playlists"),
             compilations: block("artist-compilations"),
             similar: block("similar-artists"),
@@ -228,7 +277,29 @@ impl Api {
     /// Все альбомы исполнителя: discography-albums, direct-albums или also-albums.
     pub fn artist_albums(&self, id: &str, path: &str) -> Res<Vec<Card>> {
         let v = self.get_raw(&format!("/artists/{id}/{path}?page=0&page-size=200&sort-by=year"))?;
-        Ok(v.get("albums").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_album).map(|a| album_card(&a)).collect()).unwrap_or_default())
+        let mut out: Vec<Card> = v.get("albums").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_album).map(|a| album_card(&a)).collect()).unwrap_or_default();
+        // Добавить альбомы из каталога замен в дискографию исполнителя.
+        if path.contains("albums") && super::client::uncensor_enabled() {
+            let extra: Vec<String> = crate::api::uncensor::artist_album_insertions(id)
+                .into_iter().map(|x| x.release_id).collect();
+            if !extra.is_empty() {
+                let mut add = Vec::new();
+                if let Ok(v2) = self.get("/albums", &[("album-ids", &extra.join(","))]) {
+                    add.extend(v2.as_array().into_iter().flatten().filter(|x| x.get("error").is_none()).filter_map(parse_album).map(|a| album_card(&a)));
+                }
+                for aid in &extra {
+                    if !add.iter().any(|c| c.target == super::target::album(aid)) && !out.iter().any(|c| c.target == super::target::album(aid)) {
+                        if let Some(a) = crate::api::uncensor::synthetic_album(aid) {
+                            add.push(album_card(&a));
+                        }
+                    }
+                }
+                for c in add.into_iter().rev() {
+                    out.insert(0, c);
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub fn label_albums(&self, id: &str, limit: usize, by_popularity: bool) -> Res<Vec<Card>> {
@@ -269,24 +340,50 @@ impl Api {
 
     pub fn tracks(&self, ids: &[String]) -> Res<Vec<Track>> {
         let mut out = Vec::with_capacity(ids.len());
+        let mut last_err = None;
         for chunk in ids.chunks(250) {
-            let v = self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", chunk.join(","))]))?;
-            if let Some(a) = v.as_array() {
-                out.extend(a.iter().filter_map(parse_track));
+            match self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", chunk.join(","))])) {
+                Ok(v) => {
+                    if let Some(a) = v.as_array() {
+                        out.extend(a.iter().filter_map(parse_track));
+                    }
+                }
+                // Яндекс отвечает 400 на целый чанк, если в нём есть синтетические id из каталога замен.
+                Err(e) => last_err = Some(e),
             }
+        }
+        // Fill missing tracks from uncensor catalog (deleted/censored tracks).
+        if out.len() < ids.len() {
+            let mut have: HashSet<String> = out.iter().map(|t| t.id.clone()).collect();
+            for id in ids {
+                if !have.contains(id) {
+                    if let Some(t) = crate::api::uncensor::synthetic_track(id) {
+                        out.push(t);
+                        have.insert(id.clone());
+                    }
+                }
+            }
+            // Keep original order where possible.
+            let pos: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+            out.sort_by_key(|t| pos.get(t.id.as_str()).copied().unwrap_or(usize::MAX));
+        }
+        if out.is_empty() {
+            if let Some(e) = last_err { return Err(e); }
         }
         Ok(out)
     }
 
     pub fn search(&self, text: &str, kind: &str) -> Res<Search> {
         let v = self.get("/search", &[("text", text), ("type", kind), ("page", "0"), ("nocorrect", "false")])?;
-        Ok(parse_search(&v))
+        let mut out = parse_search(&v);
+        merge_uncensor_search(self, text, kind, &mut out);
+        Ok(out)
     }
 
     /// Подсказки поиска: лучший результат и варианты запроса.
     pub fn search_suggest(&self, part: &str) -> Res<(Option<Card>, Vec<String>)> {
         let v = self.get("/search/suggest", &[("part", part)])?;
-        let best = v.get("best").and_then(|b| {
+        let mut best = v.get("best").and_then(|b| {
             let item = b.get("result")?;
             Some(match b.get("type")?.as_str()? {
                 "artist" => Card { subtitle: "исполнитель".into(), ..artist_card(&parse_artist(item)?) },
@@ -305,6 +402,18 @@ impl Api {
                 _ => return None,
             })
         });
+        let words: Vec<String> = super::uncensor::norm_text(part).split_whitespace().map(String::from).collect();
+        if super::client::uncensor_enabled() && !words.is_empty() {
+            let ix = super::uncensor::search_index(self);
+            let joined = words.join(" ");
+            if let Some((e, _)) = super::uncensor::match_items(&ix.artists, &words, 1).into_iter().next() {
+                if best.is_none() || e.title == joined {
+                    if let Some(a) = e.artist {
+                        best = Some(Card { subtitle: "исполнитель".into(), uncensored: true, ..artist_card(&a) });
+                    }
+                }
+            }
+        }
         let texts = v.get("suggestions").and_then(|s| s.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
         Ok((best, texts.unwrap_or_default()))
     }
@@ -339,13 +448,59 @@ impl Api {
     }
 
     pub fn artist_tracks(&self, id: &str) -> Res<Vec<Track>> {
-        collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
+        let mut tracks = collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))?;
+        if super::client::uncensor_enabled() {
+            let ins = super::uncensor::artist_insertions_with_index(id);
+            let have: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+            let missing: Vec<String> = ins.iter().map(|x| x.release_id.clone()).filter(|rid| !have.contains(rid)).collect();
+            if !missing.is_empty() {
+                let by_id: HashMap<String, Track> = self.tracks(&missing)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|t| (t.id.clone(), t))
+                    .collect();
+                for x in ins {
+                    if let Some(t) = by_id.get(&x.release_id) {
+                        super::uncensor::insert_at(&mut tracks, t.clone(), x.index);
+                    }
+                }
+            }
+        }
+        Ok(tracks)
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {
-        let v = self.get(&format!("/albums/{id}/with-tracks"), &[])?;
-        let album = parse_album(&v).ok_or("нет данных об альбоме")?;
-        Ok((album, album_tracks(&v)))
+        // Яндекс на несуществующий альбом отвечает 200 с `{"error":"not-found"}` —
+        // такой ответ нельзя принимать за данные альбома.
+        let remote = self.get(&format!("/albums/{id}/with-tracks"), &[]).ok()
+            .filter(|v| v.get("error").is_none() && v.get("title").is_some());
+        let catalog_ids = crate::api::uncensor::album_track_ids(id);
+        if let Some(v) = remote {
+            let mut album = parse_album(&v).ok_or("Нет данных об альбоме")?;
+            crate::api::uncensor::apply_album_patch(&mut album);
+            let mut tracks = album_tracks(&v);
+            // Дособираем треки из каталога замен, если их нет в ответе сервера.
+            let have: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+            let missing: Vec<String> = catalog_ids.iter().filter(|tid| !have.contains(*tid)).cloned().collect();
+            if !missing.is_empty() {
+                if let Ok(extra) = self.tracks(&missing) {
+                    let mut by_id: HashMap<String, Track> = extra.into_iter().map(|t| (t.id.clone(), t)).collect();
+                    for tid in &catalog_ids {
+                        if let Some(t) = by_id.remove(tid) {
+                            tracks.push(t);
+                        }
+                    }
+                }
+            }
+            return Ok((album, tracks));
+        }
+        let album = crate::api::uncensor::synthetic_album(id).ok_or("Нет данных об альбоме")?;
+        let tracks = if catalog_ids.is_empty() {
+            Vec::new()
+        } else {
+            self.tracks(&catalog_ids).unwrap_or_default()
+        };
+        Ok((album, tracks))
     }
 
     /// Сначала текст Яндекса, потом LRCLib. Важно именно не подделывать таймкоды:
@@ -506,6 +661,46 @@ fn parse_search(v: &Value) -> Search {
         playlists: results(v, "playlists", parse_playlist),
         podcasts: results(v, "podcasts", parse_album),
         podcast_episodes: results(v, "podcast_episodes", parse_track),
+    }
+}
+
+/// Добавить в результаты поиска «призрачные» исполнителей, треки и альбомы из каталога замен.
+fn merge_uncensor_search(api: &Api, text: &str, kind: &str, out: &mut Search) {
+    if !super::client::uncensor_enabled() { return; }
+    let words: Vec<String> = super::uncensor::norm_text(text).split_whitespace().map(String::from).collect();
+    if words.is_empty() { return; }
+    let want = |t: &str| kind.is_empty() || kind == "all" || kind.split(',').any(|k| k == t);
+    let ix = super::uncensor::search_index(api);
+
+    if want("artist") {
+        let have: HashSet<String> = out.artists.iter().map(|a| a.id.clone()).collect();
+        let mut add = Vec::new();
+        for (e, _) in super::uncensor::match_items(&ix.artists, &words, 3) {
+            if !have.contains(&e.id) {
+                if let Some(a) = e.artist { add.push(a); }
+            }
+        }
+        out.artists.splice(0..0, add);
+    }
+    if want("track") {
+        let have: HashSet<String> = out.tracks.iter().map(|t| t.id.clone()).collect();
+        let mut add = Vec::new();
+        for (e, _) in super::uncensor::match_items(&ix.tracks, &words, 10) {
+            if !have.contains(&e.id) {
+                if let Some(t) = e.track { add.push(t); }
+            }
+        }
+        out.tracks.splice(0..0, add);
+    }
+    if want("album") {
+        let have: HashSet<String> = out.albums.iter().map(|a| a.id.clone()).collect();
+        let mut add = Vec::new();
+        for (e, _) in super::uncensor::match_items(&ix.albums, &words, 5) {
+            if !have.contains(&e.id) {
+                if let Some(a) = e.album { add.push(a); }
+            }
+        }
+        out.albums.splice(0..0, add);
     }
 }
 

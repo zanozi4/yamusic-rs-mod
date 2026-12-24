@@ -96,7 +96,7 @@ fn chart_target(p: Option<&Playlist>) -> String {
 }
 
 fn grid_card(c: Card2) -> Card {
-    Card { title: c.title, subtitle: c.subtitle, year: c.sub2, likes: c.likes, covers: c.covers, round: c.round, explicit: c.explicit, target: c.target, kind: c.kind, lines: Default::default() }
+    Card { title: c.title, subtitle: c.subtitle, year: c.sub2, likes: c.likes, covers: c.covers, round: c.round, explicit: c.explicit, uncensored: false, target: c.target, kind: c.kind, lines: Default::default() }
 }
 
 impl Ctx {

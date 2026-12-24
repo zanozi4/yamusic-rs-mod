@@ -2,7 +2,7 @@
 // панель справа, в шапке название, версия и E, ниже участники записи строками «роль — имя».
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, ExplicitMark, Label } from "widgets.slint";
+import { Icons, Icon, ExplicitMark, UncensorMark, Label } from "widgets.slint";
 import { App } from "state.slint";
 import { InfoLine } from "models.slint";
 
@@ -88,6 +88,11 @@ export component TrackAboutModal inherits Rectangle {
             x: min(title.width, title.preferred-width) + 6px;
             y: Theme.spacer-size-xl + 8px;
             size: 16px;
+        }
+        if App.uncensor && App.track-about-uncensored: UncensorMark {
+            x: min(title.width, title.preferred-width) + 6px + (App.track-about-explicit ? 24px : 0px);
+            y: Theme.spacer-size-xl + 7px;
+            size: 18px;
         }
         close := Rectangle {
             x: parent.width - self.width;

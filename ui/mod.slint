@@ -118,6 +118,14 @@ export component ModMenu inherits Rectangle {
                     clicked => { App.setting("lrclib-lyrics"); }
                 }
 
+                SettingItem {
+                    title: T.t("FckCensor");
+                    desc: T.t("Оригиналы треков и страницы из открытого каталога замен");
+                    toggle: true;
+                    on: App.uncensor;
+                    clicked => { App.setting("uncensor"); }
+                }
+
                 Text {
                     height: 24px;
                     text: T.t("Скачивание");

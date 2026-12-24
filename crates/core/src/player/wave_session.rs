@@ -151,8 +151,20 @@ pub(super) fn resolve_playing(api: &Api, p: Playing) -> Res<Option<Resume>> {
         "RADIO" => {
             let (kind, id) = entity.split_once(':').unwrap_or((entity.as_str(), ""));
             let (header, title) = match kind {
-                "artist" => ("Моя волна по исполнителю", artist(id)),
-                "album" => ("Моя волна по альбому", album(id)),
+                "artist" => {
+                    let name = artist(id);
+                    let name = if name.is_empty() {
+                        api.artist_brief(id).ok().map(|(a, _)| a.name).unwrap_or_default()
+                    } else { name };
+                    ("Моя волна по исполнителю", name)
+                },
+                "album" => {
+                    let name = album(id);
+                    let name = if name.is_empty() {
+                        api.album(id).ok().map(|(a, _)| a.title).unwrap_or_default()
+                    } else { name };
+                    ("Моя волна по альбому", name)
+                },
                 "track" if id == track.id => ("Моя волна по треку", track.title.clone()),
                 "track" => ("Моя волна по треку", String::new()),
                 "playlist" => ("Моя волна по плейлисту", String::new()),
@@ -164,7 +176,14 @@ pub(super) fn resolve_playing(api: &Api, p: Playing) -> Res<Option<Resume>> {
             };
             Source::Seed { station: entity.clone(), header, title }
         }
-        "PLAYLIST" => Source::List { kind: ListKind::Playlist, title: String::new(), id: entity },
+        "PLAYLIST" => {
+            let title = (!entity.starts_with("playlist:"))
+                .then(|| entity.split_once(':').and_then(|(uid, kind)| api.playlist_title(uid, kind)))
+                .flatten()
+                .or_else(|| api.wave_title(&entity).map(|(_, name)| name))
+                .unwrap_or_default();
+            Source::List { kind: ListKind::Playlist, title, id: entity }
+        },
         "ALBUM" => Source::List { kind: ListKind::Album, title: album(&entity), id: entity },
         "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },

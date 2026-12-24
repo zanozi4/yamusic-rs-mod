@@ -140,6 +140,7 @@ impl Ctx {
                                 covers: a.cover.iter().cloned().collect(),
                                 round: true,
                                 explicit: false,
+                                uncensored: false,
                                 target: target::artist(&a.id),
                                 kind: String::new(),
                                 lines: classic::artist_lines(a),

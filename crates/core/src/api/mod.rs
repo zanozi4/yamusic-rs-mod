@@ -11,12 +11,13 @@ pub mod target;
 pub mod types;
 pub mod wave;
 pub mod ynison;
+pub mod uncensor;
 
 pub mod landing_classic;
 
 pub use catalog::genre_names;
 pub use client::{
-    iso_now, lrclib_lyrics, plus_unlock, set_lang, unwrap_result, Api, StreamInfo, StreamUrl, AUTO_LIKE, CLASSIC, DESKTOP_CODECS, DESKTOP_SIGN_KEY, LRCLIB_LYRICS, QUALITY, SIGN_KEY, STOPPED, UNLOCK_PLUS,
+    iso_now, lrclib_lyrics, plus_unlock, set_lang, unwrap_result, Api, StreamInfo, StreamUrl, AUTO_LIKE, CLASSIC, DESKTOP_CODECS, DESKTOP_SIGN_KEY, LRCLIB_LYRICS, QUALITY, SIGN_KEY, STOPPED, UNCENSOR, UNLOCK_PLUS,
 };
 pub use collection::{Upload, ADD_TO_END, UPLOAD_LIMIT};
 pub use types::{

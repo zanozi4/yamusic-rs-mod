@@ -273,6 +273,12 @@ impl Api {
         Ok(ids.iter().filter_map(|id| by_id.get(id).cloned()).collect())
     }
 
+    /// Заголовок плейлиста по `uid:kind` без загрузки его треков (для восстановления контекста волны).
+    pub fn playlist_title(&self, uid: &str, kind: &str) -> Option<String> {
+        let v = self.get_raw(&format!("/users/{uid}/playlists/{kind}")).ok()?;
+        parse_playlist(&v).map(|p| p.title).filter(|t| !t.is_empty())
+    }
+
     pub fn playlist(&self, uid: &str, kind: &str) -> Res<(Playlist, Vec<Track>)> {
         let v = self.get(&format!("/users/{uid}/playlists/{kind}"), &[])?;
         let pl = parse_playlist(&v).ok_or("нет данных о плейлисте")?;
@@ -281,7 +287,11 @@ impl Api {
         let mut tracks: Vec<Track> = items
             .iter()
             .enumerate()
-            .filter_map(|(index, i)| Some(playlist_entry_track(i, parse_track(i.get("track")?)?, revision, index)))
+            .filter_map(|(index, i)| {
+                let track = parse_track(i.get("track").unwrap_or(i))
+                    .or_else(|| s(i.get("id")).and_then(|id| super::uncensor::synthetic_track(&id)))?;
+                Some(playlist_entry_track(i, track, revision, index))
+            })
             .collect();
         if tracks.is_empty() && !items.is_empty() {
             let ids: Vec<String> = items.iter().filter_map(|i| s(i.get("id"))).collect();

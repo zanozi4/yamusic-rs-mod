@@ -146,6 +146,7 @@ impl Ctx {
             Source::Seed { header, title, .. } => (format!("{header} «{title}»"), true),
             Source::List { title, .. } => (title.clone(), true),
         };
+        let context = context && !source_title.is_empty();
         app.set_source_title(source_title.into());
         app.set_wave_context(context);
         self.sync_wave_menu(&s.source);
@@ -203,6 +204,7 @@ impl Ctx {
             app.set_track_version(t.version.clone().into());
             app.set_track_album(t.album_title.clone().into());
             app.set_track_explicit(t.explicit);
+            app.set_track_uncensored(app.get_uncensor() && (t.uncensored || yamusic_core::api::uncensor::is_uncensored_id(&t.id)));
             app.set_has_lyrics(t.lyrics);
             if let Some(c) = t.color {
                 app.set_tint(player_tint(c));

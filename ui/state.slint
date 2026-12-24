@@ -50,12 +50,13 @@ export global App {
     in property <bool> unlock-plus;
     in property <bool> auto-like;
     in property <bool> lrclib-lyrics: true;
+    in property <bool> uncensor;
     in property <bool> auto-quality;
     in-out property <string> mod-playlist-url;
     in-out property <string> mod-task-status;
     callback mod-likes();
     // Подсказка у значка «!»: текст дисклеймера рядом с курсором.
-    in property <string> hint-text: "Возрастное ограничение 18+";
+    in-out property <string> hint-text: "Возрастное ограничение 18+";
     in-out property <bool> hint-open;
     // Окно «Горячие клавиши».
     in-out property <bool> shortcuts-open;
@@ -252,6 +253,7 @@ export global App {
     in property <string> track-version;
     in property <string> track-album;
     in property <bool> track-explicit;
+    in property <bool> track-uncensored;
     in property <bool> has-lyrics;
     in property <bool> can-prev;
 
@@ -455,6 +457,7 @@ export global App {
     in property <string> track-about-title;
     in property <string> track-about-version;
     in property <bool> track-about-explicit;
+    in property <bool> track-about-uncensored;
     in property <[InfoLine]> track-about-lines;
     callback track-about-link(int);
 

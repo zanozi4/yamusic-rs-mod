@@ -242,6 +242,28 @@ impl Net {
         self.store.lock().unwrap().remove(key);
     }
 
+    /// Выкинуть все тексты песен из кэша (используется при переключении источника текстов).
+    pub fn forget_lyrics(&self) {
+        let mut st = self.store.lock().unwrap();
+        st.retain(|k, _| !k.starts_with("lyrics:"));
+    }
+
+    /// Перезагрузить все загруженные страницы (при переключении каталога замен).
+    pub fn refresh_all(&self) {
+        let keys: Vec<String> = {
+            let mut st = self.store.lock().unwrap();
+            let mut keys = Vec::new();
+            for (k, s) in st.iter_mut() {
+                if k.starts_with("lyrics:") { continue; }
+                if s.loading { s.refresh_again = true; } else { s.loading = true; keys.push(k.clone()); }
+            }
+            keys
+        };
+        for key in keys {
+            self.load(&key);
+        }
+    }
+
     pub fn dislike_saved(&self, track: &Track, added: bool) {
         self.forget("dislikes");
         if let Some(Data::Collection(c)) = self.store.lock().unwrap().get_mut("collection").and_then(Slot::edit) {
@@ -412,8 +434,8 @@ mod tests {
             assert_eq!(c.likes_preview[0].id, first);
             assert!(c.likes_preview.iter().zip(&l.tracks).all(|(a, b)| a.id == b.id));
         }
-        net.dislike_saved(&track(2));
-        net.dislike_saved(&track(2));
+        net.dislike_saved(&track(2), true);
+        net.dislike_saved(&track(2), true);
         let (list, collection) = (snapshot("likes"), snapshot("collection"));
         let (Data::List(list), Data::Collection(c)) = (&*list, &*collection) else { unreachable!() };
         assert!(!list.tracks.iter().chain(&c.likes_preview).any(|t| t.id == "2"));

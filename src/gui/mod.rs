@@ -89,6 +89,7 @@ impl Ctx {
     }
 
     fn track_item(&self, t: &Track) -> TrackItem {
+        let uncensor = self.ui().global::<App>().get_uncensor();
         TrackItem {
             id: t.id.as_str().into(),
             title: t.title.clone().into(),
@@ -98,6 +99,7 @@ impl Ctx {
             duration: if self.ui().global::<App>().get_classic() { classic::m_ss(t.duration_ms / 1000) } else { mm_ss(t.duration_ms) }.into(),
             cover: Image::default(),
             explicit: t.explicit,
+            uncensored: uncensor && (t.uncensored || yamusic_core::api::uncensor::is_uncensored_id(&t.id)),
             best: t.best,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
@@ -119,6 +121,10 @@ impl Ctx {
         let rows = cards
             .iter()
             .map(|c| {
+                let uncensor = self.ui().global::<App>().get_uncensor();
+                let card_uncensored = uncensor && (c.uncensored
+                    || c.target.strip_prefix("album:").is_some_and(yamusic_core::api::uncensor::is_uncensored_album_id)
+                    || c.target.strip_prefix("artist:").is_some_and(yamusic_core::api::uncensor::is_uncensored_artist_id));
                 let item = CardItem {
                     title: c.title.clone().into(),
                     playlist_target: playlist_cards::card_target(&c.target, &c.kind),
@@ -127,6 +133,7 @@ impl Ctx {
                     year: c.year.clone().into(),
                     likes: c.likes.map(group_digits).unwrap_or_default().into(),
                     explicit: c.explicit,
+                    uncensored: card_uncensored,
                     line2: if c.lines[0].is_empty() { c.subtitle.clone() } else { c.lines[0].clone() }.into(),
                     line3: if c.lines[1].is_empty() { c.year.to_lowercase() } else { c.lines[1].clone() }.into(),
                     ..Default::default()
@@ -190,6 +197,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     yamusic_core::api::UNLOCK_PLUS.store(cfg.unlock_plus, Ordering::Relaxed);
     yamusic_core::api::AUTO_LIKE.store(cfg.auto_like, Ordering::Relaxed);
     yamusic_core::api::LRCLIB_LYRICS.store(cfg.lrclib_lyrics, Ordering::Relaxed);
+    yamusic_core::api::UNCENSOR.store(cfg.uncensor, Ordering::Relaxed);
+    if cfg.uncensor {
+        yamusic_core::api::uncensor::warm();
+    }
     let player = Player::spawn(notifier());
     player.send(Cmd::Volume(cfg.volume));
     if cfg.log_volume {
@@ -226,6 +237,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_unlock_plus(cfg.unlock_plus);
     app.set_auto_like(cfg.auto_like);
     app.set_lrclib_lyrics(cfg.lrclib_lyrics);
+    app.set_uncensor(cfg.uncensor);
     app.set_auto_quality(cfg.quality == 0);
     app.set_mod_playlist_url(SharedString::new());
     app.set_mod_task_status(SharedString::new());

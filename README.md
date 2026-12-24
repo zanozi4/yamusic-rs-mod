@@ -69,6 +69,7 @@
 | Проект | Что использовано |
 | --- | --- |
 | [`SpolzerMod/yamusic-rs`](https://github.com/SpolzerMod/yamusic-rs) | Основа: клиент на Rust v1.2.2, интерфейс на Slint/Skia, работа с API Яндекс Музыки. |
+| [`S4YN3X/F_ckCensor`](https://github.com/S4YN3X/F_ckCensor) | Автор проекта F_ckCensor: формат и открытый каталог оригинальных записей `list_v2.json`, по которому работает тумблер «FckCensor» (зеркало данных — [`fcensor-data/FkCensorData`](https://github.com/fcensor-data/FkCensorData)). |
 | [`HoleverGG/YandexMusicBetaMod`](https://github.com/HoleverGG/YandexMusicBetaMod) | Идеи отдельных функций плеера и интерфейса из JS-мода для десктопного приложения. |
 | [`Stephanzion/YandexMusicBetaMod`](https://github.com/Stephanzion/YandexMusicBetaMod) | Дополнительные идеи по доработке клиента. |
 | [`lrclib/lrclib`](https://github.com/lrclib/lrclib) | Открытая база синхронизированных текстов песен. |

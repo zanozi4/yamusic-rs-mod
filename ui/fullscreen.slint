@@ -1,7 +1,7 @@
 // Полноэкранный плеер: обложка, очередь и синхронный текст песни.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, Label } from "widgets.slint";
+import { Icons, Icon, Cover, ArtistLinks, ExplicitMark, UncensorMark, Label } from "widgets.slint";
 import { T, App } from "state.slint";
 import { TrackItem } from "models.slint";
 
@@ -77,6 +77,7 @@ component QueueRow inherits Rectangle {
             changed has-hover => { root.text-hover = self.has-hover; }
         }
         if item.explicit: ExplicitMark { y: -1px; ink: #ffffff80; }
+        if App.uncensor && item.uncensored: UncensorMark { y: -1px; ink: #ffffffb3; }
         Rectangle { horizontal-stretch: 1; }
     }
     artists := Label {
@@ -244,6 +245,7 @@ component Poster inherits Rectangle {
             color: #ffffff80;
         }
         if App.track-explicit: ExplicitMark { y: 0; size: 24px; ink: #ffffff80; }
+        if App.uncensor && App.track-uncensored: UncensorMark { y: 3px; size: 18px; ink: #ffffffb3; }
     }
     if App.artist-list.length > 0: ArtistLinks {
         y: 448px;
@@ -582,6 +584,7 @@ export component FullscreenPlayer inherits Rectangle {
                 duration: App.format-time(App.duration),
                 cover: App.cover,
                 explicit: App.track-explicit,
+                uncensored: App.track-uncensored,
                 available: true,
             };
             clicked => { App.play-pause(); }

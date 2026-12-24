@@ -75,6 +75,7 @@ Settings and cache are in `%APPDATA%\yamusic-rs\`, errors are written to
 | Project | What was used |
 | --- | --- |
 | [`SpolzerMod/yamusic-rs`](https://github.com/SpolzerMod/yamusic-rs) | Base: Rust client v1.2.2, Slint/Skia interface, Yandex Music API layer. |
+| [`S4YN3X/F_ckCensor`](https://github.com/S4YN3X/F_ckCensor) | Author of F_ckCensor: format and open catalog of original records `list_v2.json` used by the "FckCensor" toggle (data mirror: [`fcensor-data/FkCensorData`](https://github.com/fcensor-data/FkCensorData)). |
 | [`HoleverGG/YandexMusicBetaMod`](https://github.com/HoleverGG/YandexMusicBetaMod) | Ideas for individual player and interface features from the JS mod for the desktop app. |
 | [`Stephanzion/YandexMusicBetaMod`](https://github.com/Stephanzion/YandexMusicBetaMod) | Additional ideas for the client. |
 | [`lrclib/lrclib`](https://github.com/lrclib/lrclib) | Open database of synced lyrics. |

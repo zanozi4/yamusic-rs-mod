@@ -340,6 +340,64 @@ impl Ctx {
                 let mut st = self.st.borrow_mut();
                 st.cfg.lrclib_lyrics = on;
                 st.cfg.save();
+                let net = st.net.clone();
+                let current = st.track_id.clone();
+                let is_music = self.player.state().track.as_ref().is_some_and(|t| {
+                    !matches!(t.kind.as_str(), "podcast-episode" | "audiobook" | "fairy-tale")
+                });
+                drop(st);
+                if let Some(net) = net.clone() {
+                    net.forget_lyrics();
+                }
+                self.reset_lyrics();
+                if let Some(id) = current {
+                    if on {
+                        // При включении возвращаем оптимистичную кнопку для музыки (как при парсинге трека).
+                        app.set_has_lyrics(is_music);
+                        self.refresh_dialogs();
+                    } else {
+                        // При выключении убираем LRCLib-фоллбек полностью: сбрасываем кэш/панель
+                        // и проверяем только оригинальный источник (Яндекс). Это восстанавливает
+                        // исходную логику без LRCLib.
+                        app.set_has_lyrics(false);
+                        self.refresh_dialogs();
+                        if let Some(net) = net {
+                            std::thread::spawn(move || {
+                                let has = net.api.lyrics(&id).map(|l| !l.synced.is_empty() || !l.text.is_empty()).unwrap_or(false);
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    with_ctx(|c| {
+                                        let ui = c.ui();
+                                        let app = ui.global::<App>();
+                                        // Показываем кнопку только если оригинальный источник реально отдал текст.
+                                        if c.st.borrow().track_id.as_deref() == Some(id.as_str()) {
+                                            app.set_has_lyrics(has);
+                                        }
+                                        c.refresh_dialogs();
+                                    });
+                                });
+                            });
+                        }
+                    }
+                } else {
+                    self.refresh_dialogs();
+                }
+            }
+            "uncensor" => {
+                let on = !app.get_uncensor();
+                app.set_uncensor(on);
+                yamusic_core::api::UNCENSOR.store(on, Ordering::Relaxed);
+                if on {
+                    yamusic_core::api::uncensor::warm();
+                }
+                {
+                    let mut st = self.st.borrow_mut();
+                    st.cfg.uncensor = on;
+                    st.cfg.save();
+                    if let Some(net) = st.net.clone() {
+                        net.refresh_all();
+                    }
+                }
+                self.refresh();
             }
             "auto-quality" => {
                 let on = !app.get_auto_quality();
