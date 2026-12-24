@@ -1,6 +1,6 @@
 //! Модели данных и разбор JSON-ответов API Яндекс Музыки.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -42,7 +42,7 @@ pub fn pic_wide(uri: &str) -> String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Named {
     pub id: String,
     pub name: String,
@@ -57,14 +57,14 @@ pub struct Named {
     pub decomposed: Vec<Named>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct PlaylistSlot {
     pub(super) revision: u64,
     pub(super) index: usize,
     pub(super) album: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Track {
     /// Позиция в исходном списке плеера до перемешивания. У добавленных вручную — `usize::MAX`.
     pub(crate) queue_index: usize,
@@ -112,7 +112,7 @@ pub struct Track {
 }
 
 /// `trackParameters` из ответа API.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(not(target_os = "android"), allow(dead_code))]
 pub struct Mood {
     pub hue: f32,
@@ -178,7 +178,7 @@ pub struct Artist {
     pub genres: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Album {
     pub id: String,
     pub title: String,
@@ -197,7 +197,7 @@ pub struct Album {
 }
 
 /// Что показывает вкладка «О …» подкаста, книги и сказки (`NonMusicContent` оригинала).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(target_os = "android", allow(dead_code))]
 pub struct AlbumAbout {
     /// `description` текстом: в ответе бывают сущности и `<br>`.
@@ -210,7 +210,7 @@ pub struct AlbumAbout {
     pub labels: Vec<(Option<NonZeroU64>, String)>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Playlist {
     pub uid: String,
     pub kind: String,

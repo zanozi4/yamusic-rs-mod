@@ -42,9 +42,9 @@ sign-in uses a code at [ya.ru/device](https://ya.ru/device), no password is sent
   removed tracks, albums and artist pages return to search, suggestions, "Popular", discography,
   playlists and playback via direct links. Replaced entries are marked "ОРИГ". Switching takes
   effect immediately without restarting.
-- **No ads, no subscription.** The client shows no ads. "Extended mode" (experimental playback)
-  in the same panel lets you play and download tracks in high quality, including FLAC, without an
-  active Yandex Plus subscription. Off by default.
+- **No ads.** The client shows no ads. "Extended mode" (experimental playback) in the same panel
+  enables playback and downloads in high quality, including FLAC, regardless of subscription status.
+  Off by default.
 
 ## Features
 

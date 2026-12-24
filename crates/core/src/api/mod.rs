@@ -7,6 +7,7 @@ pub mod collection;
 pub mod history;
 pub mod landing;
 pub mod links;
+pub mod local_library;
 pub mod target;
 pub mod types;
 pub mod wave;

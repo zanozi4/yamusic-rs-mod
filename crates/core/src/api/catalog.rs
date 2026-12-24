@@ -341,14 +341,17 @@ impl Api {
     pub fn tracks(&self, ids: &[String]) -> Res<Vec<Track>> {
         let mut out = Vec::with_capacity(ids.len());
         let mut last_err = None;
-        for chunk in ids.chunks(250) {
-            match self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", chunk.join(","))])) {
+        // Яндекс отвечает 400 на целый чанк, если в нём есть синтетические id из каталога замен,
+        // поэтому отправляем на сервер только реальные id.
+        let real: Vec<&String> = ids.iter().filter(|id| !crate::api::uncensor::is_synthetic_track_id(id)).collect();
+        for chunk in real.chunks(250) {
+            let joined = chunk.iter().map(|id| id.as_str()).collect::<Vec<_>>().join(",");
+            match self.send(self.req(Method::POST, "/tracks").form(&[("track-ids", joined)])) {
                 Ok(v) => {
                     if let Some(a) = v.as_array() {
                         out.extend(a.iter().filter_map(parse_track));
                     }
                 }
-                // Яндекс отвечает 400 на целый чанк, если в нём есть синтетические id из каталога замен.
                 Err(e) => last_err = Some(e),
             }
         }

@@ -40,17 +40,6 @@ pub struct TrackPatch {
 }
 
 impl TrackPatch {
-    fn is_empty(&self) -> bool {
-        self.title.is_none()
-            && self.version.is_none()
-            && self.artists.is_none()
-            && self.cover.is_none()
-            && self.album_id.is_none()
-            && self.duration_ms.is_none()
-            && self.insertion_index.is_none()
-            && self.lyrics_url.is_none()
-    }
-
     fn has_meta(&self) -> bool {
         self.title.is_some()
             || self.version.is_some()
@@ -59,6 +48,16 @@ impl TrackPatch {
             || self.album_id.is_some()
             || self.duration_ms.is_some()
             || self.insertion_index.is_some()
+    }
+
+    /// Есть данные для показа трека; одна только ссылка на текст (`lyrics_url`) к ним не относится.
+    fn has_track_meta(&self) -> bool {
+        self.title.is_some()
+            || self.version.is_some()
+            || self.artists.is_some()
+            || self.cover.is_some()
+            || self.album_id.is_some()
+            || self.duration_ms.is_some()
     }
 }
 
@@ -683,13 +682,24 @@ pub fn apply_track_patch(t: &mut Track) {
     }
 }
 
+/// Синтетический id удалённого трека из каталога замен.
+pub fn is_synthetic_track_id(id: &str) -> bool {
+    id.starts_with("60000000")
+}
+
+/// Можно ли построить трек из каталога, если Яндекс его не вернул.
+/// Реальные id с одной лишь ссылкой на текст не подменяем: это существующие
+/// цензурированные треки, их метаданные должны прийти от Яндекса.
+fn can_synthesize(id: &str, has_rep: bool, p: &TrackPatch) -> bool {
+    p.has_track_meta() || (is_synthetic_track_id(id) && has_rep)
+}
+
 /// Трек из каталога, которого нет в ответе Яндекса.
 pub fn synthetic_track(id: &str) -> Option<Track> {
     if !super::client::uncensor_enabled() { return None; }
     let rep = replacement_for(id);
-    let p = track_patch(id);
-    if rep.is_none() && p.as_ref().is_none_or(|x| x.is_empty()) { return None; }
-    let p = p.unwrap_or_default();
+    let p = track_patch(id).unwrap_or_default();
+    if !can_synthesize(id, rep.is_some(), &p) { return None; }
     let album_id = p.album_id.clone().or_else(|| track_album_id(id));
     let al = album_id.as_deref().and_then(album_patch);
     let artist_list = p.artists.clone().or_else(|| al.as_ref().and_then(|a| a.artists.clone()))
@@ -979,6 +989,22 @@ mod tests {
         assert_eq!(ins.tracks.len(), 1);
         assert_eq!(ins.tracks[0].release_id, "11");
         assert_eq!(ins.tracks[0].index, Some(3));
+    }
+
+    #[test]
+    fn censored_live_tracks_are_not_synthesized_as_stubs() {
+        let body = r#"{"sources":[{
+            "tracksStorages":[{"urlTemplate":"https://x.test/tracks/%%","trackIds":[25319594,"600000001000097"]}],
+            "tracks":{
+                "25319594":{"__fckCensor":{"lyrics":"raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/lyrics/25319594.lrc"}},
+                "600000001000097":{"title":"Оригинал","artists":[{"id":7,"name":"Группа"}]}
+            }
+        }]}"#;
+        let c = parse_catalog(body);
+        let real = c.tracks.get("25319594").unwrap();
+        let synth = c.tracks.get("600000001000097").unwrap();
+        assert!(!can_synthesize("25319594", c.replacements.contains_key("25319594"), real));
+        assert!(can_synthesize("600000001000097", c.replacements.contains_key("600000001000097"), synth));
     }
 
     #[test]

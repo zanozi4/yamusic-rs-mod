@@ -1469,7 +1469,7 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
             d
         }
         Key::Playlists => {
-            let playlists = api.collection_playlists()?;
+            let playlists = api.collection_playlists(uid)?;
             let mut d = PageData::new("Плейлисты", vec![]);
             d.head.push(Block { tabs: playlists.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
             d.tabs = sorted_playlists(&playlists, PLAYLIST_SORT.load(Ordering::Relaxed));
@@ -1477,7 +1477,7 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
             d
         }
         Key::Albums => {
-            let tabs: Vec<(String, Vec<LCard>)> = api.collection_tabs("albums-liked-and-albums-presaved")?.into_iter().map(|(t, c)| (t, c.iter().map(lcard_from).collect())).collect();
+            let tabs: Vec<(String, Vec<LCard>)> = api.collection_tabs(uid, "albums-liked-and-albums-presaved")?.into_iter().map(|(t, c)| (t, c.iter().map(lcard_from).collect())).collect();
             let mut d = PageData::new("Альбомы", vec![]);
             d.head.push(Block { tabs: tabs.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
             d.tabs = tabs.into_iter().map(|(t, c)| (t, vec![Block::cards(GRID, "", c)])).collect();

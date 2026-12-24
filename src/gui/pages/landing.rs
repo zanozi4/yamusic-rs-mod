@@ -922,8 +922,8 @@ impl Ctx {
                     c
                 })),
                 "shelf" => net.api.bookshelf(),
-                "playlists" => net.api.collection_tabs("playlists-liked-and-playlists-created"),
-                "albums" => net.api.collection_tabs("albums-liked-and-albums-presaved"),
+                "playlists" => net.api.collection_tabs(&net.uid, "playlists-liked-and-playlists-created"),
+                "albums" => net.api.collection_tabs(&net.uid, "albums-liked-and-albums-presaved"),
                 "label" => (|| {
                     Ok(vec![
                         (String::new(), net.api.label_albums(arg, 12, false)?),

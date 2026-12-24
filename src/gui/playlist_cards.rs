@@ -170,7 +170,6 @@ impl Ctx {
 
     pub(super) fn toggle_playlist_like(self: &Rc<Self>, target: &str, title: &str) {
         let Some((owner, kind)) = playlist_parts(target) else { return };
-        let id = format!("{owner}:{kind}");
         let request = Arc::new(());
         let (net, was_liked) = {
             let mut st = self.st.borrow_mut();
@@ -183,8 +182,15 @@ impl Ctx {
         };
         self.set_playlist_liked(target, !was_liked);
         let (target, title) = (target.to_string(), title.to_string());
+        let (owner, kind) = (owner.to_string(), kind.to_string());
+        let pl = yamusic_core::api::Playlist {
+            uid: owner,
+            kind,
+            title: title.clone(),
+            ..Default::default()
+        };
         std::thread::spawn(move || {
-            let result = net.api.like_entity(&net.uid, "playlists", &id, was_liked);
+            let result = net.api.like_playlist(&net.uid, &pl, was_liked);
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| {
                 {
                     let mut st = c.st.borrow_mut();
@@ -232,8 +238,18 @@ impl Ctx {
         let liked = !self.st.borrow().collection.liked_albums.contains(id);
         self.set_album_liked(id, liked);
         let (id, kind, title, cover) = (id.to_string(), kind.to_string(), title.to_string(), cover.map(String::from));
+        let album = yamusic_core::api::uncensor::synthetic_album(&id).unwrap_or(yamusic_core::api::Album {
+            id: id.clone(),
+            ..Default::default()
+        });
+        let album = yamusic_core::api::Album {
+            title: title.clone(),
+            kind: kind.clone(),
+            cover: cover.clone().or(album.cover),
+            ..album
+        };
         std::thread::spawn(move || {
-            let saved = net.api.like_entity(&net.uid, "albums", &id, !liked);
+            let saved = net.api.like_album(&net.uid, &album, !liked);
             if saved.is_ok() {
                 net.refresh("collection");
             }

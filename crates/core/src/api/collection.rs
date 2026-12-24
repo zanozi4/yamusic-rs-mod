@@ -2,13 +2,15 @@
 
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::local_library;
 use super::target;
-use super::client::{now, short, Api};
+use super::client::{lang, now, short, Api};
 use super::types::{
     album_card, parse_album, parse_artist, parse_pin, parse_playlist, parse_top_artist, parse_track, playlist_card, playlist_entry_track,
-    playlist_remove_index, parse_vibe_room, s, tabs, Artist, Card, Collection, Pin, Playlist, Res, Track, VibeRoom,
+    playlist_remove_index, parse_vibe_room, s, tabs, Album, Artist, Card, Collection, Pin, Playlist, Res, Track, VibeRoom,
 };
 
 /// Предел оригинала на размер своего трека: 400 МБ.
@@ -25,6 +27,38 @@ pub enum Upload {
 /// «Добавлять треки в конец плейлиста».
 pub static ADD_TO_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Ошибка сервера об отсутствии объекта в каталоге (удалённый трек, альбом или плейлист).
+fn is_catalog_error(e: &str) -> bool {
+    e.contains("HTTP 400") || e.contains("HTTP 404")
+}
+
+/// Заголовок вкладки «Вам понравилось» на текущем языке.
+fn liked_tab_title() -> String {
+    if lang().starts_with("ru") { "Вам понравилось".into() } else { "Liked".into() }
+}
+
+/// Добавить локальные объекты в начало подходящей вкладки («Вам понравилось»).
+fn merge_liked_tab<T>(tabs: &mut Vec<(String, Vec<T>)>, local: Vec<T>, key: impl Fn(&T) -> String) {
+    if local.is_empty() {
+        return;
+    }
+    let idx = tabs
+        .iter()
+        .position(|(t, _)| {
+            let t = t.to_lowercase();
+            t.contains("понравил") || t.contains("liked") || t.contains("favorite")
+        })
+        .unwrap_or(0);
+    if tabs.is_empty() {
+        tabs.push((liked_tab_title(), local));
+        return;
+    }
+    let (_, items) = &mut tabs[idx];
+    let keys: HashSet<String> = local.iter().map(&key).collect();
+    items.retain(|x| !keys.contains(&key(x)));
+    items.splice(0..0, local);
+}
+
 impl Api {
     /// Обложка «Мне нравится» — это плейлист kind 3.
     pub fn likes_cover(&self, uid: &str) -> Option<String> {
@@ -32,16 +66,24 @@ impl Api {
         v.pointer("/cover/uri").and_then(|u| u.as_str()).map(String::from)
     }
 
-    pub fn collection_likes(&self) -> Res<(u64, Vec<Track>)> {
+    pub fn collection_likes(&self, uid: &str) -> Res<(u64, Vec<Track>)> {
         let likes = self.get_raw("/landing-blocks/collection/playlist-with-likes?count=8")?;
         let count = likes.pointer("/summary/count").and_then(|c| c.as_u64()).unwrap_or(0);
-        let tracks = likes.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
+        let mut tracks: Vec<Track> = likes.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
+        let local = local_library::liked_tracks(uid);
+        if !local.is_empty() {
+            let seen: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+            let extra = local.iter().filter(|t| !seen.contains(&t.id)).count();
+            tracks.splice(0..0, local);
+            tracks.truncate(8);
+            return Ok((count + extra as u64, tracks));
+        }
         Ok((count, tracks))
     }
 
     /// `count` — сколько плейлистов и альбомов на вкладке.
     pub fn collection(&self, uid: &str, count: u32) -> Res<Collection> {
-        let (likes_count, likes_preview) = self.collection_likes()?;
+        let (likes_count, likes_preview) = self.collection_likes(uid)?;
         let dislikes_preview = self.dislikes_preview(uid).unwrap_or_default();
         let top = self.get_raw("/personal/top/artists/month?count=5").unwrap_or_default();
         let pls = self.get_raw(&format!("/landing-blocks/collection/playlists-liked-and-playlists-created?count={count}")).unwrap_or_default();
@@ -53,14 +95,18 @@ impl Api {
             .map(|v| super::landing::parse_block("SMART_OPEN_PLAYLIST", &v))
             .filter(|b| !b.tracks.is_empty())
             .map(Arc::new);
+        let mut playlist_tabs = tabs(&pls, "playlist", parse_playlist);
+        let mut album_tabs = tabs(&albums, "album", parse_album);
+        merge_liked_tab(&mut playlist_tabs, local_library::liked_playlists(uid), |p| format!("{}:{}", p.uid, p.kind));
+        merge_liked_tab(&mut album_tabs, local_library::liked_albums(uid), |a| a.id.clone());
         Ok(Collection {
             likes_count,
             likes_cover,
             likes_preview,
             dislikes_preview,
             top_artists: top.get("artists").and_then(|a| a.as_array()).map(|a| a.iter().filter_map(parse_top_artist).collect()).unwrap_or_default(),
-            playlist_tabs: tabs(&pls, "playlist", parse_playlist).into(),
-            album_tabs: tabs(&albums, "album", parse_album).into(),
+            playlist_tabs: playlist_tabs.into(),
+            album_tabs: album_tabs.into(),
             stash,
             vibe_rooms: self.vibe_rooms().unwrap_or_default().into(),
         })
@@ -89,20 +135,26 @@ impl Api {
     }
 
     /// Вкладки «Смотреть всё» коллекции: playlists-liked-and-playlists-created или albums-liked-and-albums-presaved.
-    pub fn collection_tabs(&self, block: &str) -> Res<Vec<(String, Vec<Card>)>> {
+    pub fn collection_tabs(&self, uid: &str, block: &str) -> Res<Vec<(String, Vec<Card>)>> {
         let v = self.get_raw(&format!("/landing-blocks/collection/{block}?count=500"))?;
         Ok(if block.starts_with("albums") {
-            tabs(&v, "album", parse_album).into_iter().map(|(t, a)| (t, a.iter().map(album_card).collect())).collect()
+            let mut list = tabs(&v, "album", parse_album);
+            merge_liked_tab(&mut list, local_library::liked_albums(uid), |a| a.id.clone());
+            list.into_iter().map(|(t, a)| (t, a.iter().map(album_card).collect())).collect()
         } else {
-            tabs(&v, "playlist", parse_playlist).into_iter().map(|(t, p)| (t, p.iter().map(playlist_card).collect())).collect()
+            let mut list = tabs(&v, "playlist", parse_playlist);
+            merge_liked_tab(&mut list, local_library::liked_playlists(uid), |p| format!("{}:{}", p.uid, p.kind));
+            list.into_iter().map(|(t, p)| (t, p.iter().map(playlist_card).collect())).collect()
         })
     }
 
     /// Вкладки «Мои плейлисты» самими плейлистами: на телефоне их сортируют по дате и названию.
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
-    pub fn collection_playlists(&self) -> Res<Vec<(String, Vec<Playlist>)>> {
+    pub fn collection_playlists(&self, uid: &str) -> Res<Vec<(String, Vec<Playlist>)>> {
         let v = self.get_raw("/landing-blocks/collection/playlists-liked-and-playlists-created?count=500")?;
-        Ok(tabs(&v, "playlist", parse_playlist))
+        let mut list = tabs(&v, "playlist", parse_playlist);
+        merge_liked_tab(&mut list, local_library::liked_playlists(uid), |p| format!("{}:{}", p.uid, p.kind));
+        Ok(list)
     }
 
     /// Закрепить в боковой панели или открепить: album:ID, artist:ID, playlist:UID:KIND, station:ID.
@@ -134,6 +186,7 @@ impl Api {
     }
 
     /// Лайк альбома, плейлиста или исполнителя: `kind` — albums, playlists или artists.
+    /// Для удалённых плейлистов запрос сервера заменяется локальной записью.
     pub fn like_entity(&self, uid: &str, kind: &str, id: &str, remove: bool) -> Res<()> {
         let action = if remove { "remove" } else { "add-multiple" };
         let field = match kind {
@@ -141,8 +194,53 @@ impl Api {
             "playlists" => "playlist-ids",
             _ => "artist-ids",
         };
-        self.send(self.req(Method::POST, &format!("/users/{uid}/likes/{kind}/{action}")).form(&[(field, id)]))
-            .map(|_| ())
+        let res = self.send(self.req(Method::POST, &format!("/users/{uid}/likes/{kind}/{action}")).form(&[(field, id)])).map(|_| ());
+        if kind == "playlists" {
+            let (owner, pl_kind) = id.split_once(':').unwrap_or(("", ""));
+            if owner != uid && !pl_kind.is_empty() {
+                let pl = Playlist { uid: owner.into(), kind: pl_kind.into(), ..Default::default() };
+                match &res {
+                    Ok(()) => local_library::like_playlist(uid, &pl, !remove),
+                    Err(e) if is_catalog_error(e) => {
+                        local_library::like_playlist(uid, &pl, !remove);
+                        return Ok(());
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+        res
+    }
+
+    /// Лайк альбома: сервер может принять запрос, но не вернуть карточку удалённого релиза
+    /// в коллекции — поэтому альбом всегда сохраняется и локально.
+    pub fn like_album(&self, uid: &str, album: &Album, remove: bool) -> Res<()> {
+        let res = self.like_entity(uid, "albums", &album.id, remove);
+        if res.is_ok() || res.as_ref().is_err_and(|e| is_catalog_error(e)) {
+            local_library::like_album(uid, album, !remove);
+            if res.is_err() {
+                return Ok(());
+            }
+        }
+        res
+    }
+
+    /// Лайк плейлиста с сохранением названия для локальной карточки.
+    pub fn like_playlist(&self, uid: &str, playlist: &Playlist, remove: bool) -> Res<()> {
+        let id = format!("{}:{}", playlist.uid, playlist.kind);
+        let res = self.like_entity(uid, "playlists", &id, remove);
+        if res.is_ok() || res.as_ref().is_err_and(|e| is_catalog_error(e)) {
+            let pl = if playlist.title.is_empty() {
+                Playlist { uid: playlist.uid.clone(), kind: playlist.kind.clone(), title: id, ..Default::default() }
+            } else {
+                playlist.clone()
+            };
+            local_library::like_playlist(uid, &pl, !remove);
+            if res.is_err() {
+                return Ok(());
+            }
+        }
+        res
     }
 
     /// Понравившиеся исполнители, как на странице «Исполнители» коллекции.
@@ -182,7 +280,8 @@ impl Api {
     /// Понравившиеся плейлисты как цели: playlist:UID:KIND.
     pub fn liked_playlist_keys(&self, uid: &str) -> Res<Vec<String>> {
         let v = self.get(&format!("/users/{uid}/likes/playlists"), &[])?;
-        Ok(v.as_array()
+        let mut out: Vec<String> = v
+            .as_array()
             .map(|a| {
                 a.iter()
                     .filter_map(|x| {
@@ -191,25 +290,40 @@ impl Api {
                     })
                     .collect()
             })
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let seen: HashSet<String> = out.iter().cloned().collect();
+        out.splice(0..0, local_library::liked_playlist_targets(uid).into_iter().filter(|t| !seen.contains(t)));
+        Ok(out)
     }
 
     pub fn liked_album_ids(&self, uid: &str) -> Res<Vec<String>> {
         let v = self.get(&format!("/users/{uid}/likes/albums"), &[])?;
-        Ok(v.as_array().map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect()).unwrap_or_default())
+        let mut out: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect()).unwrap_or_default();
+        let seen: HashSet<String> = out.iter().cloned().collect();
+        out.splice(0..0, local_library::liked_album_ids(uid).into_iter().filter(|id| !seen.contains(id)));
+        Ok(out)
     }
 
     pub fn liked_ids(&self, uid: &str) -> Res<Vec<String>> {
         let v = self.get(&format!("/users/{uid}/likes/tracks"), &[])?;
-        Ok(v.pointer("/library/tracks")
+        let mut out: Vec<String> = v
+            .pointer("/library/tracks")
             .and_then(|t| t.as_array())
             .map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect())
-            .unwrap_or_default())
+            .unwrap_or_default();
+        let seen: HashSet<String> = out.iter().cloned().collect();
+        let local: Vec<String> = local_library::liked_tracks(uid).into_iter().map(|t| t.id).filter(|id| !seen.contains(id)).collect();
+        out.splice(0..0, local);
+        Ok(out)
     }
 
     pub fn liked_tracks(&self, uid: &str) -> Res<Vec<Track>> {
         let ids = self.liked_ids(uid)?;
         let mut tracks = self.tracks(&ids)?;
+        let mut local = local_library::liked_tracks(uid);
+        let seen: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        local.retain(|t| !seen.contains(&t.id));
+        tracks.splice(0..0, local);
         let pos: std::collections::HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         tracks.sort_by_key(|t| pos.get(t.id.as_str()).copied().unwrap_or(usize::MAX));
         Ok(tracks)
@@ -219,6 +333,45 @@ impl Api {
         let action = if remove { "remove" } else { "add-multiple" };
         self.send(self.req(Method::POST, &format!("/users/{uid}/likes/tracks/{action}")).form(&[("track-ids", track_full_id)]))
             .map(|_| ())
+    }
+
+    /// Лайк трека с локальным сохранением, если трека нет в каталоге Яндекса.
+    pub fn like_track(&self, uid: &str, track: &Track, remove: bool) -> Res<()> {
+        let mut res = self.like(uid, &track.full_id(), remove);
+        // Подменённый альбом сервер не знает — повторяем лайк по одному id существующего трека.
+        if res.as_ref().is_err_and(|e| is_catalog_error(e))
+            && track.album_id.as_deref().is_some_and(|a| super::uncensor::is_uncensored_album_id(a))
+        {
+            res = self.like(uid, &track.id, remove);
+        }
+        if res.is_ok() {
+            local_library::like_track(uid, track, false);
+        } else if res.as_ref().is_err_and(|e| is_catalog_error(e)) {
+            local_library::like_track(uid, track, !remove);
+            return Ok(());
+        }
+        res
+    }
+
+    /// Лайк по полному id (`trackId:albumId`), когда нет готового объекта трека.
+    pub fn like_full_id(&self, uid: &str, full_id: &str, remove: bool) -> Res<()> {
+        let (id, album_id) = match full_id.split_once(':') {
+            Some((id, album)) => (id, Some(album.to_string())),
+            None => (full_id, None),
+        };
+        let mut track = super::uncensor::synthetic_track(id).unwrap_or_else(|| {
+            let mut t = Track {
+                id: id.to_string(),
+                title: format!("Трек {id}"),
+                ..Default::default()
+            };
+            t.uncensored = true;
+            t
+        });
+        if album_id.is_some() {
+            track.album_id = album_id;
+        }
+        self.like_track(uid, &track, remove)
     }
 
     pub fn dislike(&self, uid: &str, track_full_id: &str, remove: bool) -> Res<()> {
@@ -305,6 +458,11 @@ impl Api {
                 })
                 .collect();
         }
+        let local = local_library::playlist_tracks(uid, kind);
+        if !local.is_empty() {
+            let seen: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
+            tracks.splice(0..0, local.into_iter().filter(|t| !seen.contains(&t.id)));
+        }
         Ok((pl, tracks))
     }
 
@@ -340,7 +498,13 @@ impl Api {
         let has = |p: &&Value| {
             p.get("tracks").and_then(Value::as_array).is_some_and(|ts| ts.iter().any(|t| s(t.get("id")).as_deref() == Some(track_id)))
         };
-        Ok(v.as_array().map(|a| a.iter().filter(has).filter_map(|p| s(p.get("kind"))).collect()).unwrap_or_default())
+        let mut out: Vec<String> = v.as_array().map(|a| a.iter().filter(has).filter_map(|p| s(p.get("kind"))).collect()).unwrap_or_default();
+        for kind in kinds {
+            if local_library::playlist_has_track(uid, kind, track_id) && !out.contains(kind) {
+                out.push(kind.clone());
+            }
+        }
+        Ok(out)
     }
 
     pub fn create_playlist(&self, uid: &str, title: &str) -> Res<Playlist> {
@@ -351,16 +515,16 @@ impl Api {
         parse_playlist(&v).ok_or_else(|| "Яндекс не вернул новый плейлист".into())
     }
 
-    /// Добавляет треки в начало плейлиста или в конец (`ADD_TO_END`) одним запросом.
-    pub fn add_to_playlist(&self, uid: &str, kind: &str, tracks: &[Track]) -> Res<()> {
-        let v = self.get(&format!("/users/{uid}/playlists/{kind}"), &[])?;
+    fn insert_playlist_tracks(&self, uid: &str, kind: &str, v: &Value, tracks: &[Track]) -> Res<()> {
         let revision = v.get("revision").and_then(|r| r.as_u64()).unwrap_or(1).to_string();
         let items: Vec<_> = tracks
             .iter()
             .map(|t| {
                 let mut item = json!({ "id": t.id });
                 if let Some(a) = &t.album_id {
-                    item["albumId"] = json!(a);
+                    if !super::uncensor::is_uncensored_album_id(a) {
+                        item["albumId"] = json!(a);
+                    }
                 }
                 item
             })
@@ -378,21 +542,58 @@ impl Api {
         .map(|_| ())
     }
 
+    /// Добавляет треки в начало плейлиста или в конец (`ADD_TO_END`) одним запросом.
+    /// Удалённые из каталога треки сохраняются локально, не ломая добавление остальных.
+    pub fn add_to_playlist(&self, uid: &str, kind: &str, tracks: &[Track]) -> Res<()> {
+        let v = self.get(&format!("/users/{uid}/playlists/{kind}"), &[])?;
+        let res = self.insert_playlist_tracks(uid, kind, &v, tracks);
+        match res {
+            Ok(()) => {
+                for t in tracks {
+                    local_library::remove_from_playlist(uid, kind, &t.id);
+                }
+                Ok(())
+            }
+            Err(e) if is_catalog_error(&e) => {
+                // В списке могут быть как живые, так и удалённые треки: пробуем по одному.
+                for t in tracks {
+                    let fresh = self.get(&format!("/users/{uid}/playlists/{kind}"), &[])?;
+                    match self.insert_playlist_tracks(uid, kind, &fresh, std::slice::from_ref(t)) {
+                        Ok(()) => {}
+                        Err(one_err) if is_catalog_error(&one_err) => local_library::add_to_playlist(uid, kind, std::slice::from_ref(t)),
+                        Err(one_err) => return Err(one_err),
+                    }
+                }
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Индекс и ревизия должны относиться к одному снимку плейлиста.
     pub fn remove_from_playlist(&self, uid: &str, kind: &str, t: &Track) -> Res<()> {
+        if local_library::remove_from_playlist(uid, kind, &t.id) {
+            return Ok(());
+        }
         let v = self.get(&format!("/users/{uid}/playlists/{kind}"), &[])?;
         let revision = v.get("revision").and_then(Value::as_u64).ok_or("нет ревизии плейлиста")?.to_string();
         let at = playlist_remove_index(&v, t)?;
         let mut item = json!({ "id": t.id });
-        if let Some(a) = s(v.pointer(&format!("/tracks/{at}/albumId"))).or_else(|| t.album_id.clone()) {
+        let album = s(v.pointer(&format!("/tracks/{at}/albumId")))
+            .or_else(|| t.album_id.clone().filter(|a| !super::uncensor::is_uncensored_album_id(a)));
+        if let Some(a) = album {
             item["albumId"] = json!(a);
         }
         let diff = json!([{ "op": "delete", "from": at, "to": at + 1, "tracks": [item] }]).to_string();
-        self.send(
+        let res = self.send(
             self.req(Method::POST, &format!("/users/{uid}/playlists/{kind}/change-relative"))
                 .form(&[("kind", kind), ("revision", revision.as_str()), ("diff", diff.as_str())]),
         )
-        .map(|_| ())
+        .map(|_| ());
+        if res.as_ref().is_err_and(|e| is_catalog_error(e)) && local_library::remove_from_playlist(uid, kind, &t.id) {
+            return Ok(());
+        }
+        res
     }
 
     /// Название (`name`) или описание (`description`) плейлиста.

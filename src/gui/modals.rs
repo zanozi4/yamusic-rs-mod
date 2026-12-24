@@ -674,7 +674,7 @@ impl Ctx {
             let (mut ok, mut failed) = (0usize, 0usize);
             for full in &ids {
                 set_status(format!("Лайки: {}/{}", ok + failed + 1, ids.len()));
-                if api.like(&uid, full, false).is_err() {
+                if api.like_full_id(&uid, full, false).is_err() {
                     failed += 1;
                 } else {
                     ok += 1;

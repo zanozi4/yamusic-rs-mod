@@ -84,7 +84,7 @@ impl Engine {
         let _ = self.bg.send(Box::new(move || {
             let id = track.full_id();
             let result = match kind {
-                Reaction::Like => api.like(&uid, &id, remove),
+                Reaction::Like => api.like_track(&uid, &track, remove),
                 Reaction::Dislike => api.dislike(&uid, &id, remove),
             };
             if let Some(done) = done {

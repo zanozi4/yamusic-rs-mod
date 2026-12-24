@@ -311,7 +311,7 @@ impl Net {
         drop(store);
         (self.notify)();
         if refill {
-            if let Ok((count, tracks)) = self.api.collection_likes() {
+            if let Ok((count, tracks)) = self.api.collection_likes(&self.uid) {
                 let mut store = self.store.lock().unwrap();
                 if let Some(Data::Collection(c)) = store.get_mut("collection").and_then(Slot::edit) {
                     c.likes_count = count;
