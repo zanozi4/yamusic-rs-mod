@@ -43,7 +43,7 @@ sign-in uses a code at [ya.ru/device](https://ya.ru/device), no password is sent
   playlists and playback via direct links. Replaced entries are marked "ОРИГ". Switching takes
   effect immediately without restarting.
 - **No ads.** The client shows no ads. "Extended mode" (experimental playback) in the same panel
-  enables playback and downloads in high quality, including FLAC, regardless of subscription status.
+  enables playback and downloads in high quality, including FLAC, without the usual access limits.
   Off by default.
 
 ## Features

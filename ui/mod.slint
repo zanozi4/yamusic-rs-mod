@@ -120,7 +120,7 @@ export component ModMenu inherits Rectangle {
 
                 SettingItem {
                     title: T.t("FckCensor");
-                    desc: T.t("Оригиналы треков и страницы из открытого каталога замен");
+                    desc: T.t("Обходит цензуру и возвращает удалённые треки, альбомы и исполнителей");
                     toggle: true;
                     on: App.uncensor;
                     clicked => { App.setting("uncensor"); }
