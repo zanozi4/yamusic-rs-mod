@@ -35,12 +35,23 @@ sign-in uses a code at [ya.ru/device](https://ya.ru/device), no password is sent
   a banner offers an "Update" button (download, SHA-256 check, exe replacement). No 30-minute
   background polling.
 
+## What differs from [`SpolzerMod/yamusic-rs`](https://github.com/SpolzerMod/yamusic-rs)
+
+- **Any tracks, no censorship.** The **"FckCensor"** toggle in the "Yandex Music Mod" panel
+  connects the open catalog of [`S4YN3X/F_ckCensor`](https://github.com/S4YN3X/F_ckCensor):
+  removed tracks, albums and artist pages return to search, suggestions, "Popular", discography,
+  playlists and playback via direct links. Replaced entries are marked "ОРИГ". Switching takes
+  effect immediately without restarting.
+- **No ads, no subscription.** The client shows no ads. "Extended mode" (experimental playback)
+  in the same panel lets you play and download tracks in high quality, including FLAC, without an
+  active Yandex Plus subscription. Off by default.
+
 ## Features
 
 - "My Wave" with the vibe wheel and mood, character and language settings; "For You and Trends",
   chart, search and collection.
-- Artist, album and playlist pages. Your own playlists can be renamed, given a new cover and
-  description, and have tracks removed.
+- Artist, album and playlist pages; renaming, cover, description and removing tracks from your
+  own playlists.
 - Full-screen player with synced lyrics: if Yandex has no lyrics, the client looks them up in
   the open [LRCLib](https://lrclib.net) database and shows them through the regular "Show lyrics"
   button.
