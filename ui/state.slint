@@ -217,6 +217,10 @@ export global App {
     in property <image> likes-cover;
     in property <[TrackItem]> likes-preview;
     in property <int> likes-current: -1;
+    in property <bool> deleted-likes-visible: false;
+    in property <string> deleted-likes-subtitle;
+    in property <[TrackItem]> deleted-likes-preview;
+    in property <int> deleted-likes-current: -1;
     in property <[TrackItem]> dislikes-preview;
     in property <int> dislikes-current: -1;
     in property <image> stash-cover;
@@ -595,6 +599,7 @@ export global App {
     callback open-pin(int);
     callback open-pin-menu(int, length, length);
     callback open-likes();
+    callback open-deleted-likes();
     callback open-playlist(int);
     callback open-album(int);
     callback open-top-artist(int);
@@ -603,6 +608,8 @@ export global App {
     callback create-playlist();
     callback play-likes-preview(int);
     callback like-preview(int);
+    callback play-deleted-likes-preview(int);
+    callback like-deleted-preview(int);
     callback play-dislikes-preview(int);
     callback dislike-preview(int);
     callback open-stash();

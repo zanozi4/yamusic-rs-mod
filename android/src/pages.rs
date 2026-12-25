@@ -68,6 +68,7 @@ enum Key {
     Album(String),
     Playlist(String, String),
     Likes,
+    DeletedLikes,
     LikedArtists,
     Dislikes,
     Playlists,
@@ -419,7 +420,7 @@ impl St {
         self.stack.push(Entry { id, key: key.clone(), data: cached.clone(), error: String::new(), scroll: 0.0, blocks: Rc::new(VecModel::default()), parts: Vec::new() });
         self.show();
         if cached.is_some()
-            && !matches!(key, Key::Collection | Key::Likes | Key::LikedArtists | Key::Dislikes | Key::Playlists | Key::Albums | Key::Shelf | Key::NewEpisodes | Key::History)
+            && !matches!(key, Key::Collection | Key::Likes | Key::DeletedLikes | Key::LikedArtists | Key::Dislikes | Key::Playlists | Key::Albums | Key::Shelf | Key::NewEpisodes | Key::History)
         {
             return;
         }
@@ -556,6 +557,7 @@ impl St {
             Key::Playlist(u, k) => (ListKind::Playlist, format!("{u}:{k}"), title),
             Key::Artist(id) | Key::ArtistTracks(id) => (ListKind::Artist, id.clone(), title),
             Key::Likes => (ListKind::Likes, "likes".into(), "Мне нравится".into()),
+            Key::DeletedLikes => (ListKind::Tracks, "deleted_likes".into(), "Удалённые понравившиеся".into()),
             _ => (ListKind::Tracks, String::new(), title),
         }
     }
@@ -582,6 +584,7 @@ fn title_of(key: &Key) -> String {
         Key::Collection => "Коллекция".into(),
         Key::ArtistTracks(_) => "Все треки".into(),
         Key::Likes => "Мне нравится".into(),
+        Key::DeletedLikes => "Удалённые понравившиеся".into(),
         Key::LikedArtists => "Любимые исполнители".into(),
         Key::Dislikes => "Ваши дизлайки".into(),
         Key::Playlists => "Плейлисты".into(),
@@ -670,6 +673,7 @@ fn open_target(target: &str, title: &str) {
         },
         "artist" if !arg.is_empty() => Key::Artist(arg.into()),
         "likes" => Key::Likes,
+        "deleted_likes" => Key::DeletedLikes,
         "history" => Key::History,
         "playlists" => Key::Playlists,
         "albums" => Key::Albums,
@@ -728,7 +732,8 @@ fn menu(b: usize, i: usize) {
         let pages = ui.global::<Pages>();
         let mut row = prow(&t, None, false);
         pages.set_menu_track(row.clone());
-        pages.set_menu_liked(s.player.is_liked(&t.id));
+        let liked = s.player.is_liked(&t.id) || yamusic_core::api::local_library::is_track_liked(&now::uid(), &t.id);
+        pages.set_menu_liked(liked);
         pages.set_menu_disliked(s.player.is_disliked(&t.id));
         pages.set_menu_open(true);
         if let Some(uri) = &t.cover {
@@ -755,7 +760,8 @@ fn menu_action(n: i32) {
             player.send(Cmd::Resume);
         }
         1 => {
-            let liked = !player.is_liked(&t.id);
+            let liked_now = player.is_liked(&t.id) || yamusic_core::api::local_library::is_track_liked(&now::uid(), &t.id);
+            let liked = !liked_now;
             player.send(Cmd::LikeTrack(t, None));
             with(|s| {
                 if let Some(ui) = s.ui.upgrade() {
@@ -773,8 +779,8 @@ fn menu_action(n: i32) {
         7 => open_artists(&t.artist_list),
         8 => player.send(Cmd::DislikeTrack(t, None)),
         9 => {
-            crate::download::start(api, std::path::Path::new(""), Naming::Plain, vec![t]);
-            crate::warn_no_plus(&player.state());
+            let flac = yamusic_core::config::Config::load().download_flac;
+            crate::download::start(api, std::path::Path::new(""), Naming::Plain, vec![t], flac);
         }
         10 => about(&t),
         _ => {}
@@ -951,17 +957,46 @@ fn action(b: usize, n: i32) {
                 let (kind, id, title) = s.list_source();
                 s.play(tracks, 0, kind, id, title);
             }
-            (0, Entity::Album(id)) | (0, Entity::Playlist(_, id)) => {
-                let what = if matches!(d.entity, Entity::Album(_)) { "albums" } else { "playlists" };
-                let key = match &d.entity {
-                    Entity::Playlist(u, k) => format!("{u}:{k}"),
-                    _ => id.clone(),
-                };
+            (0, Entity::Album(id)) => {
                 let remove = block.liked;
+                let album = yamusic_core::api::Album {
+                    id: id.clone(),
+                    title: d.title.clone(),
+                    artists: d.head.first().map(|h| h.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                    artist_list: d.head.first().map(|h| h.artists.clone()).unwrap_or_default(),
+                    // Real album cover is stored on the head block image; cards[0] is artist avatar.
+                    cover: d.head.first().and_then(|b| b.image.clone()).or_else(|| d.head.first().and_then(|b| b.cards.first()).and_then(|c| c.covers.first().cloned())),
+                    year: None,
+                    ..Default::default()
+                };
                 let (api, uid) = (s.api.clone(), now::uid());
                 std::thread::spawn(move || {
-                    if let Err(e) = api.like_entity(&uid, what, &key, remove) {
-                        log(format!("лайк: {e}"));
+                    if let Err(e) = api.like_album(&uid, &album, remove) {
+                        log(format!("лайк альбома: {e}"));
+                    }
+                });
+                if let Some(e) = s.stack.last_mut() {
+                    if let Some(bl) = e.data.as_mut().and_then(|d| d.visible_mut(b)) {
+                        bl.liked = !remove;
+                    }
+                }
+                s.rebuild_block(b);
+            }
+            (0, Entity::Playlist(u, k)) => {
+                let remove = block.liked;
+                let pl = yamusic_core::api::Playlist {
+                    uid: u.clone(),
+                    kind: k.clone(),
+                    title: d.title.clone(),
+                    covers: d.head.first().and_then(|b| b.cards.first()).map(|c| c.covers.clone()).unwrap_or_default(),
+                    owner: d.head.first().map(|h| h.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ")).unwrap_or_default(),
+                    track_count: d.tracks().len() as u64,
+                    ..Default::default()
+                };
+                let (api, uid) = (s.api.clone(), now::uid());
+                std::thread::spawn(move || {
+                    if let Err(e) = api.like_playlist(&uid, &pl, remove) {
+                        log(format!("лайк плейлиста: {e}"));
                     }
                 });
                 if let Some(e) = s.stack.last_mut() {
@@ -975,8 +1010,8 @@ fn action(b: usize, n: i32) {
                 let tracks: Vec<Track> = d.tracks().to_vec();
                 let artist = matches!(d.entity, Entity::Album(_)).then(|| d.head.first().map(|h| h.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default());
                 let (folder, naming) = list_dir(artist.as_deref(), &d.title);
-                crate::download::start(s.api.clone(), &folder, naming, tracks);
-                crate::warn_no_plus(&s.player.state());
+                let flac = yamusic_core::config::Config::load().download_flac;
+                crate::download::start(s.api.clone(), &folder, naming, tracks, flac);
             }
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),
             (3, Entity::Playlist(u, k)) => sys::share(&format!("https://music.yandex.ru/users/{u}/playlists/{k}")),
@@ -1077,6 +1112,7 @@ fn prow(t: &Track, pos: Option<&String>, best: bool) -> PRow {
         explicit: t.explicit,
         pos: pos.cloned().unwrap_or_default().into(),
         best: best && t.best,
+        uncensored: yamusic_core::api::uncensor::is_uncensored_id(&t.id),
     }
 }
 
@@ -1434,6 +1470,14 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
             let tracks = api.liked_tracks(uid)?;
             PageData::new("Мне нравится", vec![Block::new(PLAY, ""), Block::tracks("", tracks)])
         }
+        Key::DeletedLikes => {
+            let tracks = if yamusic_core::api::client::uncensor_enabled() {
+                yamusic_core::api::local_library::deleted_liked_tracks(uid)
+            } else {
+                Vec::new()
+            };
+            PageData::new("Удалённые понравившиеся", vec![Block::new(PLAY, ""), Block::tracks("", tracks)])
+        }
         Key::LikedArtists => {
             let cards = api
                 .liked_artists(uid)?
@@ -1588,6 +1632,12 @@ fn collection(api: &Api, uid: &str) -> Result<PageData, String> {
         .map(String::from);
     let likes = Block { subtitle: tracks_word(c.likes_count), image: heart, more: Some(Key::Likes), ..Block::new(LIKES_HEAD, "Мне нравится") };
     let preview = Block::tracks("", c.likes_preview.into_iter().take(3).collect());
+    let deleted_tracks = if yamusic_core::api::client::uncensor_enabled() {
+        yamusic_core::api::local_library::deleted_liked_tracks(uid)
+    } else {
+        Vec::new()
+    };
+    let deleted_count = deleted_tracks.len() as u64;
     let first_names = |names: Vec<String>| names.into_iter().take(3).collect::<Vec<_>>().join(", ");
     let pls: Vec<_> = c.playlist_tabs.first().map(|t| t.1.clone()).unwrap_or_default();
     let als: Vec<_> = c.album_tabs.first().map(|t| t.1.clone()).unwrap_or_default();
@@ -1612,6 +1662,12 @@ fn collection(api: &Api, uid: &str) -> Result<PageData, String> {
         LCard { title: "Детям".into(), extra: "icon:kids".into(), target: "landing:kids:0".into(), ..Default::default() },
     ];
     let mut head = vec![likes, preview];
+    if deleted_count > 0 {
+        let deleted = Block { subtitle: tracks_word(deleted_count), more: Some(Key::DeletedLikes), ..Block::new(LIKES_HEAD, "Удалённые понравившиеся") };
+        let deleted_preview = Block::tracks("", deleted_tracks.into_iter().take(3).collect());
+        head.push(deleted);
+        head.push(deleted_preview);
+    }
     if !c.top_artists.is_empty() {
         let cards = c
             .top_artists

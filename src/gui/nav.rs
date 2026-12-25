@@ -211,6 +211,7 @@ impl Ctx {
         match block {
             "chart" => return self.navigate(Page::Chart, None, true),
             "dislikes" => return self.navigate(Page::List, Some("dislikes".into()), true),
+            "deleted_likes" => return self.navigate(Page::List, Some("deleted_likes".into()), true),
             "artist-tracks" => {
                 if let Some((id, _)) = self.current_artist() {
                     self.navigate(Page::List, Some(format!("artist-tracks:{id}")), true);

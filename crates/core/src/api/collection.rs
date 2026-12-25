@@ -29,7 +29,7 @@ pub static ADD_TO_END: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 
 /// Ошибка сервера об отсутствии объекта в каталоге (удалённый трек, альбом или плейлист).
 fn is_catalog_error(e: &str) -> bool {
-    e.contains("HTTP 400") || e.contains("HTTP 404")
+    e.contains("HTTP 400") || e.contains("HTTP 404") || e.contains("Parameters requirements are not met")
 }
 
 /// Заголовок вкладки «Вам понравилось» на текущем языке.
@@ -54,9 +54,9 @@ fn merge_liked_tab<T>(tabs: &mut Vec<(String, Vec<T>)>, local: Vec<T>, key: impl
         return;
     }
     let (_, items) = &mut tabs[idx];
-    let keys: HashSet<String> = local.iter().map(&key).collect();
-    items.retain(|x| !keys.contains(&key(x)));
-    items.splice(0..0, local);
+    let existing: HashSet<String> = items.iter().map(&key).collect();
+    // Keep server order; append only local-only items (server doesn't return them).
+    items.extend(local.into_iter().filter(|x| !existing.contains(&key(x))));
 }
 
 impl Api {
@@ -69,15 +69,11 @@ impl Api {
     pub fn collection_likes(&self, uid: &str) -> Res<(u64, Vec<Track>)> {
         let likes = self.get_raw("/landing-blocks/collection/playlist-with-likes?count=8")?;
         let count = likes.pointer("/summary/count").and_then(|c| c.as_u64()).unwrap_or(0);
-        let mut tracks: Vec<Track> = likes.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
-        let local = local_library::liked_tracks(uid);
-        if !local.is_empty() {
-            let seen: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
-            let extra = local.iter().filter(|t| !seen.contains(&t.id)).count();
-            tracks.splice(0..0, local);
-            tracks.truncate(8);
-            return Ok((count + extra as u64, tracks));
-        }
+        let tracks: Vec<Track> = likes
+            .get("tracks")
+            .and_then(|t| t.as_array())
+            .map(|a| a.iter().filter_map(parse_track).collect())
+            .unwrap_or_default();
         Ok((count, tracks))
     }
 
@@ -292,7 +288,7 @@ impl Api {
             })
             .unwrap_or_default();
         let seen: HashSet<String> = out.iter().cloned().collect();
-        out.splice(0..0, local_library::liked_playlist_targets(uid).into_iter().filter(|t| !seen.contains(t)));
+        out.extend(local_library::liked_playlist_targets(uid).into_iter().filter(|t| !seen.contains(t)));
         Ok(out)
     }
 
@@ -300,7 +296,7 @@ impl Api {
         let v = self.get(&format!("/users/{uid}/likes/albums"), &[])?;
         let mut out: Vec<String> = v.as_array().map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect()).unwrap_or_default();
         let seen: HashSet<String> = out.iter().cloned().collect();
-        out.splice(0..0, local_library::liked_album_ids(uid).into_iter().filter(|id| !seen.contains(id)));
+        out.extend(local_library::liked_album_ids(uid).into_iter().filter(|id| !seen.contains(id)));
         Ok(out)
     }
 
@@ -311,19 +307,25 @@ impl Api {
             .and_then(|t| t.as_array())
             .map(|a| a.iter().filter_map(|x| s(x.get("id"))).collect())
             .unwrap_or_default();
-        let seen: HashSet<String> = out.iter().cloned().collect();
-        let local: Vec<String> = local_library::liked_tracks(uid).into_iter().map(|t| t.id).filter(|id| !seen.contains(id)).collect();
-        out.splice(0..0, local);
+        let mut seen: HashSet<String> = out.iter().cloned().collect();
+        // Append local-only tracks (including deleted/uncensored) so the player/UI
+        // can treat them as liked. "Мне нравится" list filters deleted ones separately.
+        out.extend(
+            local_library::liked_tracks(uid)
+                .into_iter()
+                .map(|t| t.id)
+                .filter(|id| { let ok = !seen.contains(id); if ok { seen.insert(id.clone()); } ok }),
+        );
         Ok(out)
     }
 
     pub fn liked_tracks(&self, uid: &str) -> Res<Vec<Track>> {
         let ids = self.liked_ids(uid)?;
         let mut tracks = self.tracks(&ids)?;
-        let mut local = local_library::liked_tracks(uid);
-        let seen: HashSet<String> = tracks.iter().map(|t| t.id.clone()).collect();
-        local.retain(|t| !seen.contains(&t.id));
-        tracks.splice(0..0, local);
+        // Keep "Мне нравится" as normal liked tracks only; deleted/uncensored tracks
+        // are shown in a separate section.
+        let deleted: HashSet<String> = local_library::deleted_liked_tracks(uid).into_iter().map(|t| t.id).collect();
+        tracks.retain(|t| !deleted.contains(&t.id));
         let pos: std::collections::HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
         tracks.sort_by_key(|t| pos.get(t.id.as_str()).copied().unwrap_or(usize::MAX));
         Ok(tracks)
@@ -335,7 +337,9 @@ impl Api {
             .map(|_| ())
     }
 
-    /// Лайк трека с локальным сохранением, если трека нет в каталоге Яндекса.
+    /// Лайк трека. Всегда сохраняем локальную отметку времени лайка,
+    /// чтобы порядок «Мне нравится» был хронологическим даже когда сервер
+    /// не отдаёт timestamps или не знает удалённый/подменённый трек.
     pub fn like_track(&self, uid: &str, track: &Track, remove: bool) -> Res<()> {
         let mut res = self.like(uid, &track.full_id(), remove);
         // Подменённый альбом сервер не знает — повторяем лайк по одному id существующего трека.
@@ -344,10 +348,18 @@ impl Api {
         {
             res = self.like(uid, &track.id, remove);
         }
+        let deleted_like = track.uncensored
+            || super::uncensor::is_deleted_like_track_id(&track.id)
+            || super::uncensor::is_uncensored_id(&track.id)
+            || track.album_id.as_deref().is_some_and(|a| super::uncensor::is_uncensored_album_id(a));
         if res.is_ok() {
-            local_library::like_track(uid, track, false);
-        } else if res.as_ref().is_err_and(|e| is_catalog_error(e)) {
             local_library::like_track(uid, track, !remove);
+        } else if deleted_like || res.as_ref().is_err_and(|e| is_catalog_error(e)) {
+            // Unavailable/deleted tracks are not accepted by server; keep local state.
+            local_library::like_track(uid, track, !remove);
+            if res.is_err() {
+                crate::config::log(format!("like_track local fallback for {}: {}", track.id, res.as_ref().err().cloned().unwrap_or_default()));
+            }
             return Ok(());
         }
         res

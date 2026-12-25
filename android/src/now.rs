@@ -156,6 +156,7 @@ pub fn track_changed(track: Option<&Track>) {
         now.set_artists(t.artists.clone().into());
         now.set_artist(t.artist_list.first().map(|a| a.name.clone()).unwrap_or_default().into());
         now.set_explicit(t.explicit);
+        now.set_uncensored(yamusic_core::api::uncensor::is_uncensored_id(&t.id));
         now.set_bg(t.color.map_or(slint::Color::from_rgb_u8(0x1f, 0x1f, 0x1f), |[r, g, b]| slint::Color::from_rgb_u8(r, g, b)));
         now.set_duration_text(time(t.duration_ms as f32 / 1000.0).into());
         now.set_has_lyrics(t.lyrics);
@@ -412,7 +413,7 @@ impl State {
         let Some(ui) = self.ui.upgrade() else { return };
         let rows: Vec<Row> = list
             .iter()
-            .map(|p| Row { title: p.title.clone().into(), subtitle: tracks_word(p.track_count).into(), cover: Image::default(), explicit: false })
+            .map(|p| Row { title: p.title.clone().into(), subtitle: tracks_word(p.track_count).into(), cover: Image::default(), explicit: false, uncensored: false })
             .collect();
         let model = Rc::new(VecModel::from(rows));
         let px = (80.0 * ui.window().scale_factor()).round() as u32;
@@ -448,7 +449,7 @@ impl State {
 
 /// Строка трека для списков; обложку дозагружает тот, кто строит модель.
 pub fn track_row(t: &Track) -> Row {
-    Row { title: t.title.clone().into(), subtitle: t.artists.clone().into(), cover: Image::default(), explicit: t.explicit }
+    Row { title: t.title.clone().into(), subtitle: t.artists.clone().into(), cover: Image::default(), explicit: t.explicit, uncensored: yamusic_core::api::uncensor::is_uncensored_id(&t.id) }
 }
 
 /// Фото исполнителя тает книзу, к плашке трека, как у оригинала.

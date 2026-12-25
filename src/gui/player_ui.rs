@@ -590,7 +590,13 @@ pub(super) fn bind(app: &App, player: &Player) {
         }
     }));
     let p = player.clone();
-    app.on_track_liked(move |id, _revision| p.is_liked(id.as_str()));
+    app.on_track_liked(move |id, _revision| {
+        let id = id.as_str();
+        if p.is_liked(id) { return true; }
+        // Fallback for deleted/uncensored local likes when server likes list doesn't know them.
+        let uid = CTX.with(|ctx| ctx.borrow().as_ref().map(|c| c.st.borrow().uid.clone())).unwrap_or_default();
+        !uid.is_empty() && yamusic_core::api::local_library::is_track_liked(&uid, id)
+    });
     let p = player.clone();
     app.on_like(move || {
         if let Some(t) = p.state().track {

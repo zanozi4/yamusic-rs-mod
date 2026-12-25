@@ -63,8 +63,20 @@ pub fn bind(ui: &App, player: &Player) {
     let names: Vec<SharedString> = eq::PRESETS.iter().map(|(n, _)| (*n).into()).collect();
     p.set_eq_presets(ModelRc::from(Rc::new(VecModel::from(names))));
     p.set_version(env!("CARGO_PKG_VERSION").into());
+    p.set_unlock_plus(c.unlock_plus);
+    p.set_auto_like(c.auto_like);
+    p.set_lrclib_lyrics(c.lrclib_lyrics);
+    p.set_uncensor(c.uncensor);
+    p.set_download_flac(c.download_flac);
+    p.set_hide_concerts(c.hide_concerts);
     api::ALLOW_EXPLICIT.store(c.allow_explicit, Relaxed);
     api::ADD_TO_END.store(c.add_to_end, Relaxed);
+    api::UNLOCK_PLUS.store(c.unlock_plus, Relaxed);
+    api::AUTO_LIKE.store(c.auto_like, Relaxed);
+    api::LRCLIB_LYRICS.store(c.lrclib_lyrics, Relaxed);
+    api::UNCENSOR.store(c.uncensor, Relaxed);
+    // Warm catalog in background regardless; uncensor_enabled() gates actual patching.
+    yamusic_core::api::uncensor::warm();
     player.send(Cmd::AllowExplicit(c.allow_explicit));
     player.send(Cmd::Crossfade(c.crossfade()));
     player.eq.set(c.eq_on, c.eq_preamp, &c.eq_gains);
@@ -94,6 +106,22 @@ pub fn bind(ui: &App, player: &Player) {
             pl.send(Cmd::Crossfade(c.crossfade()));
         }
         api::ADD_TO_END.store(c.add_to_end, Relaxed);
+        let uncensor = p.get_uncensor();
+        if uncensor != c.uncensor {
+            api::UNCENSOR.store(uncensor, Relaxed);
+            if uncensor {
+                yamusic_core::api::uncensor::warm();
+            }
+        }
+        c.unlock_plus = p.get_unlock_plus();
+        c.auto_like = p.get_auto_like();
+        c.lrclib_lyrics = p.get_lrclib_lyrics();
+        c.uncensor = uncensor;
+        c.download_flac = p.get_download_flac();
+        c.hide_concerts = p.get_hide_concerts();
+        api::UNLOCK_PLUS.store(c.unlock_plus, Relaxed);
+        api::AUTO_LIKE.store(c.auto_like, Relaxed);
+        api::LRCLIB_LYRICS.store(c.lrclib_lyrics, Relaxed);
         if p.get_updates() && !c.check_updates {
             check_updates(&ui);
         }

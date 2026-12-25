@@ -4,14 +4,15 @@ use crate::{sys, toast};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use yamusic_core::api::{self, Api, Track};
+use yamusic_core::api::{Api, Track};
 use yamusic_core::config::log;
 use yamusic_core::data::save::{save_track, saved_already, Naming};
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 /// `folder` пустой — файлы ложатся прямо в «Музыка/Яндекс Музыка».
-pub fn start(api: Arc<Api>, folder: &Path, naming: Naming, tracks: Vec<Track>) {
+/// `folder` пустой — треки кладутся прямо в «Музыка/Яндекс Музыка».
+pub fn start(api: Arc<Api>, folder: &Path, naming: Naming, tracks: Vec<Track>, flac: bool) {
     if tracks.is_empty() {
         return;
     }
@@ -29,7 +30,7 @@ pub fn start(api: Arc<Api>, folder: &Path, naming: Naming, tracks: Vec<Track>) {
     }
     let dir = music.join("Яндекс Музыка").join(folder);
     // Lossless качаем, когда в настройках выбрано «Превосходное».
-    let flac = api::QUALITY.load(Ordering::Relaxed) == 0;
+    // Lossless отдаём по настройке мода (как на десктопе).
     let total = tracks.len();
     toast(if total == 1 { "Скачиваем трек".into() } else { format!("Скачиваем {}", crate::pages::tracks_word(total as u64)) });
     std::thread::spawn(move || {

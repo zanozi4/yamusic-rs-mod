@@ -11,6 +11,7 @@ export struct Icons {
     tab-home: image,
     tab-concerts: image,
     tab-collection: image,
+    tab-mod: image,
     chevron-down: image,
     queue: image,
     share: image,
@@ -62,6 +63,7 @@ export struct Row {
     subtitle: string,
     cover: image,
     explicit: bool,
+    uncensored: bool,
 }
 
 /// Карточка исполнителя под плеером.
@@ -91,6 +93,7 @@ export global Now {
     in property <string> artists;
     in property <string> artist;
     in property <bool> explicit;
+    in property <bool> uncensored;
     in property <image> cover;
     in property <image> cover-big;
     in property <image> avatar;

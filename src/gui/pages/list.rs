@@ -149,13 +149,21 @@ impl Ctx {
         match self.st.borrow().list.key.as_deref() {
             Some("dislikes") => app.set_list_kind("dislikes".into()),
             Some("new-episodes") => app.set_list_kind("plain".into()),
+            Some("deleted_likes") => {
+                app.set_list_kind("likes".into());
+                app.set_list_kind_label(crate::i18n::tr("Плейлист").into());
+                app.set_list_meta(app.get_login());
+                app.set_list_tint(Color::from_rgb_u8(217, 217, 217));
+            }
             _ => {}
         }
-        app.set_list_owner(match (l.kind, &l.playlist) {
-            (ListKind::Likes, _) => app.get_login(),
-            (_, Some(p)) if p.generated => "Яндекс Музыка".into(),
-            (_, Some(p)) => p.owner.clone().into(),
-            _ => SharedString::new(),
+        app.set_list_owner(match self.st.borrow().list.key.as_deref() {
+            Some("likes") | Some("deleted_likes") => app.get_login(),
+            _ => match (l.kind, &l.playlist) {
+                (_, Some(p)) if p.generated => "Яндекс Музыка".into(),
+                (_, Some(p)) => p.owner.clone().into(),
+                _ => SharedString::new(),
+            },
         });
         app.set_list_total(classic::list_total(l).into());
         self.show_album_about(l);
@@ -328,7 +336,7 @@ impl Ctx {
             (Some(p), _, _) => format!("{}:{}", p.uid, p.kind),
             (_, Some(a), _) => a.id.clone(),
             (_, _, Some(a)) => a.id.clone(),
-            _ if l.kind == ListKind::Likes => "likes".into(),
+            _ if l.kind == ListKind::Likes => match page { "deleted_likes" => "deleted_likes".into(), _ => "likes".into() },
             _ => page.to_owned(),
         }
     }
@@ -423,6 +431,7 @@ impl Ctx {
         let st = self.st.borrow();
         match st.list.key.as_deref()? {
             "likes" => Some(target::playlist(&st.uid, 3)),
+            "deleted_likes" => None,
             k => Some(
                 k.strip_prefix("artist-tracks:")
                     .or_else(|| k.strip_prefix("familiar:"))

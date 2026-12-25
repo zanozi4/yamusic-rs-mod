@@ -262,9 +262,12 @@ public class MediaService extends Service {
     }
 
     // Окно Slint поднимается раз на процесс, поэтому смахнутое приложение закрываем целиком.
+        // When task is removed from recents, stop playback service cleanly.
+    // Avoid killProcess(): it can make next launch fail on some devices.
     @Override
     public void onTaskRemoved(Intent root) {
-        android.os.Process.killProcess(android.os.Process.myPid());
+        hide();
+        stopSelf();
     }
 
     @Override

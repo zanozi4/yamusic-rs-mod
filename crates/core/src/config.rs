@@ -76,6 +76,9 @@ pub struct Config {
     pub lrclib_lyrics: bool,
     /// Подменять зацензуренные треки оригиналами из открытого каталога замен.
     pub uncensor: bool,
+    /// Скрыть раздел «Концерты» в навигации.
+    #[serde(default)]
+    pub hide_concerts: bool,
     /// Отметка миграции: скрытие пунктов навбара применено и к существующему профилю.
     pub nav_defaults_applied: bool,
     /// Добавлять треки в конец плейлиста, а не в начало.
@@ -144,6 +147,7 @@ impl Default for Config {
             auto_like: false,
             lrclib_lyrics: true,
             uncensor: false,
+            hide_concerts: false,
             nav_defaults_applied: false,
             add_to_end: false,
             wave_motion: false,

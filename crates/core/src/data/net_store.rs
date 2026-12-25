@@ -115,6 +115,18 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
                 artist: None,
             })
         }),
+        "deleted_likes" => {
+            let tracks = crate::api::local_library::deleted_liked_tracks(uid);
+            Ok(Data::List(ListData {
+                kind: ListKind::Tracks,
+                title: "Удалённые понравившиеся".into(),
+                covers: Vec::new(),
+                tracks,
+                playlist: None,
+                album: None,
+                artist: None,
+            }))
+        },
         "dislikes" => {
             let ids = api.disliked_ids(uid)?;
             let tracks = if ids.is_empty() { Vec::new() } else { api.tracks(&ids)? };

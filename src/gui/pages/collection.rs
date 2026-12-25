@@ -274,6 +274,17 @@ impl Ctx {
         app.set_dislikes_current(cur.as_ref().and_then(|(_, d, _)| *d).map(|i| i as i32).unwrap_or(-1));
         app.set_stash_current(cur.and_then(|(_, _, s)| s).map(|i| i as i32).unwrap_or(-1));
         app.set_vibe_room_current(room.map(|i| i as i32).unwrap_or(-1));
+        let del_cur = if yamusic_core::api::client::uncensor_enabled() {
+            let uid = self.st.borrow().uid.clone();
+            let playing = s.track.as_ref().map(|t| t.id.clone());
+            playing
+                .and_then(|id| yamusic_core::api::local_library::deleted_liked_tracks(&uid).iter().take(8).position(|t| t.id == id))
+                .map(|i| i as i32)
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
+        app.set_deleted_likes_current(del_cur);
     }
 
     fn show_collection(self: &Rc<Self>, c: &Collection) {
@@ -294,6 +305,27 @@ impl Ctx {
         let names = |tabs: Vec<SharedString>| ModelRc::from(Rc::new(VecModel::from(tabs)));
         app.set_playlist_tabs(names(c.playlist_tabs.iter().map(|t| SharedString::from(t.0.as_str())).collect()));
         app.set_album_tabs(names(c.album_tabs.iter().map(|t| SharedString::from(t.0.as_str())).collect()));
+        let deleted = if yamusic_core::api::client::uncensor_enabled() {
+            yamusic_core::api::local_library::deleted_liked_tracks(&self.st.borrow().uid)
+        } else {
+            Vec::new()
+        };
+        let deleted_visible = !deleted.is_empty();
+        app.set_deleted_likes_visible(deleted_visible);
+        app.set_deleted_likes_subtitle(yamusic_core::fmt::tracks_word(deleted.len() as u64).into());
+        let deleted_preview = Rc::new(VecModel::from(deleted.iter().take(8).map(|t| self.track_item(t)).collect::<Vec<_>>()));
+        app.set_deleted_likes_preview(ModelRc::from(deleted_preview.clone()));
+        for (i, t) in deleted.iter().take(8).enumerate() {
+            self.load_cover(&deleted_preview, i, t.cover.as_deref(), 40.0, |r, img| r.cover = img);
+        }
+        // Current playing marker for deleted preview.
+        let playing = self.player.state().track.map(|t| t.id);
+        let del_cur = playing
+            .as_ref()
+            .and_then(|id| deleted.iter().take(8).position(|t| &t.id == id))
+            .map(|i| i as i32)
+            .unwrap_or(-1);
+        app.set_deleted_likes_current(del_cur);
         self.show_playlist_tab();
     }
 
@@ -426,6 +458,7 @@ pub(super) fn bind(app: &App) {
         })
     });
     app.on_open_likes(|| with_ctx(|c| c.navigate(Page::List, Some("likes".into()), true)));
+    app.on_open_deleted_likes(|| with_ctx(|c| c.navigate(Page::List, Some("deleted_likes".into()), true)));
     app.on_open_playlist(|i| {
         with_ctx(|c| {
             let p = c.st.borrow().collection.playlists.get(i as usize).cloned();
@@ -482,6 +515,28 @@ pub(super) fn bind(app: &App) {
                 after: After::Wave(Source::Wave),
             });
             c.start();
+        })
+    });
+    app.on_play_deleted_likes_preview(|i| {
+        with_ctx(|c| {
+            let uid = c.st.borrow().uid.clone();
+            let tracks = yamusic_core::api::local_library::deleted_liked_tracks(&uid);
+            let Some(t) = tracks.get(i as usize).cloned() else { return };
+            let start = tracks.iter().position(|x| x.id == t.id).unwrap_or(0);
+            c.player.send(Cmd::PlayList {
+                source: Source::List { kind: ListKind::Tracks, id: "deleted_likes".into(), title: "Удалённые понравившиеся".into() },
+                tracks,
+                start,
+                after: After::Wave(Source::Wave),
+            });
+            c.start();
+        })
+    });
+    app.on_like_deleted_preview(|i| {
+        with_ctx(|c| {
+            let uid = c.st.borrow().uid.clone();
+            let Some(t) = yamusic_core::api::local_library::deleted_liked_tracks(&uid).get(i as usize).cloned() else { return };
+            c.like(t);
         })
     });
     app.on_open_stash(|| {

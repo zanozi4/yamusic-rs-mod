@@ -16,15 +16,39 @@ use serde::{Deserialize, Serialize};
 use super::types::{Album, Playlist, Track};
 use crate::config::{dir, log};
 
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(untagged)]
+enum LikedEntry<T> {
+    V2 { item: T, #[serde(default)] liked_at: u64 },
+    V1(T),
+}
+
+impl<T> LikedEntry<T> {
+    fn item(&self) -> &T {
+        match self { Self::V2 { item, .. } | Self::V1(item) => item }
+    }
+    fn into_item(self) -> T {
+        match self { Self::V2 { item, .. } | Self::V1(item) => item }
+    }
+    fn liked_at(&self) -> u64 {
+        match self { Self::V2 { liked_at, .. } => *liked_at, Self::V1(_) => 0 }
+    }
+    fn new(item: T, liked_at: u64) -> Self { Self::V2 { item, liked_at } }
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct UserLibrary {
-    /// Лайкнутые треки, новые сверху.
-    liked_tracks: Vec<Track>,
-    /// Лайкнутые альбомы, новые сверху.
-    liked_albums: Vec<Album>,
-    /// Лайкнутые плейлисты, новые сверху (`playlist:UID:KIND`).
-    liked_playlists: Vec<Playlist>,
+    /// Лайкнутые треки (локальные/удалённые и отметки времени для сортировки).
+    #[serde(default)]
+    liked_tracks: Vec<LikedEntry<Track>>,
+    /// Лайкнутые альбомы.
+    #[serde(default)]
+    liked_albums: Vec<LikedEntry<Album>>,
+    /// Лайкнутые плейлисты (`playlist:UID:KIND`).
+    #[serde(default)]
+    liked_playlists: Vec<LikedEntry<Playlist>>,
     /// Дополнения к плейлистам: `UID:KIND` → треки в порядке добавления (новые сверху).
+    #[serde(default)]
     playlist_tracks: HashMap<String, Vec<Track>>,
 }
 
@@ -63,8 +87,12 @@ fn save(lib: &LibraryFile) {
     log("не удалось сохранить local_library.json");
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64
+}
+
 fn with_user<R>(uid: &str, f: impl FnOnce(&mut UserLibrary) -> R) -> R {
-    let mut all = lib().lock().unwrap();
+    let mut all = match lib().lock() { Ok(g) => g, Err(p) => p.into_inner() };
     let user = all.users.entry(uid.to_string()).or_default();
     let out = f(user);
     save(&all);
@@ -72,7 +100,7 @@ fn with_user<R>(uid: &str, f: impl FnOnce(&mut UserLibrary) -> R) -> R {
 }
 
 fn without_save<R>(uid: &str, f: impl FnOnce(Option<&UserLibrary>) -> R) -> R {
-    let all = lib().lock().unwrap();
+    let all = match lib().lock() { Ok(g) => g, Err(p) => p.into_inner() };
     f(all.users.get(uid))
 }
 
@@ -80,71 +108,118 @@ fn same_track(a: &Track, b: &Track) -> bool {
     a.id == b.id && a.album_id == b.album_id
 }
 
-/// Лайк или снятие лайка с трека, которого нет в каталоге Яндекса.
+/// Лайк/дизлайк трека (локальная отметка для удалённых и для хронологии).
 pub fn like_track(uid: &str, track: &Track, liked: bool) {
     with_user(uid, |u| {
+        let pos = u.liked_tracks.iter().position(|x| same_track(x.item(), track));
         if liked {
             let t = track.clone().detached();
-            if let Some(pos) = u.liked_tracks.iter().position(|x| same_track(x, &t)) {
-                u.liked_tracks.remove(pos);
-            }
-            u.liked_tracks.insert(0, t);
-        } else {
-            u.liked_tracks.retain(|x| !same_track(x, track));
+            let ts = pos
+                .and_then(|i| Some(u.liked_tracks[i].liked_at()))
+                .filter(|v| *v > 0)
+                .unwrap_or_else(now_ms);
+            if let Some(i) = pos { u.liked_tracks.remove(i); }
+            u.liked_tracks.insert(0, LikedEntry::new(t, ts));
+        } else if let Some(i) = pos {
+            u.liked_tracks.remove(i);
         }
     });
 }
 
 pub fn liked_tracks(uid: &str) -> Vec<Track> {
-    without_save(uid, |u| u.map(|u| u.liked_tracks.clone()).unwrap_or_default())
+    without_save(uid, |u| u.map(|u| u.liked_tracks.iter().map(|e| e.item().clone()).collect()).unwrap_or_default())
+}
+
+pub fn is_track_liked(uid: &str, track_id: &str) -> bool {
+    without_save(uid, |u| u.is_some_and(|u| u.liked_tracks.iter().any(|t| t.item().id == track_id)))
+}
+
+pub fn liked_track_times(uid: &str) -> HashMap<String, u64> {
+    without_save(uid, |u| {
+        u.map(|u| {
+            u.liked_tracks
+                .iter()
+                .filter_map(|e| {
+                    let ts = e.liked_at();
+                    (ts > 0).then(|| (e.item().id.clone(), ts))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+    })
 }
 
 pub fn liked_track_ids(uid: &str) -> HashSet<String> {
-    without_save(uid, |u| u.map(|u| u.liked_tracks.iter().map(|t| t.id.clone()).collect()).unwrap_or_default())
+    without_save(uid, |u| u.map(|u| u.liked_tracks.iter().map(|e| e.item().id.clone()).collect()).unwrap_or_default())
+}
+
+fn is_deleted_like_track(t: &Track) -> bool {
+    t.uncensored || super::uncensor::is_deleted_like_track_id(&t.id)
+}
+
+/// Удалённые/заменённые (uncensored) лайкнутые треки, новые сверху.
+pub fn deleted_liked_tracks(uid: &str) -> Vec<Track> {
+    without_save(uid, |u| {
+        u.map(|u| {
+            u.liked_tracks
+                .iter()
+                .map(|e| e.item().clone())
+                .filter(is_deleted_like_track)
+                .collect()
+        })
+        .unwrap_or_default()
+    })
 }
 
 pub fn like_album(uid: &str, album: &Album, liked: bool) {
     with_user(uid, |u| {
+        let pos = u.liked_albums.iter().position(|a| a.item().id == album.id);
         if liked {
-            if let Some(pos) = u.liked_albums.iter().position(|a| a.id == album.id) {
-                u.liked_albums.remove(pos);
+            let ts = pos.and_then(|i| Some(u.liked_albums[i].liked_at())).filter(|v| *v > 0).unwrap_or_else(now_ms);
+            let mut item = album.clone();
+            if let Some(i) = pos {
+                let prev = u.liked_albums[i].item();
+                if item.cover.is_none() { item.cover = prev.cover.clone(); }
+                if item.artist_cover.is_none() { item.artist_cover = prev.artist_cover.clone(); }
+                if item.artists.is_empty() { item.artists = prev.artists.clone(); item.artist_list = prev.artist_list.clone(); }
+                u.liked_albums.remove(i);
             }
-            u.liked_albums.insert(0, album.clone());
-        } else {
-            u.liked_albums.retain(|a| a.id != album.id);
+            u.liked_albums.insert(0, LikedEntry::new(item, ts));
+        } else if let Some(i) = pos {
+            u.liked_albums.remove(i);
         }
     });
 }
 
 pub fn liked_albums(uid: &str) -> Vec<Album> {
-    without_save(uid, |u| u.map(|u| u.liked_albums.clone()).unwrap_or_default())
+    without_save(uid, |u| u.map(|u| u.liked_albums.iter().map(|e| e.item().clone()).collect()).unwrap_or_default())
 }
 
 pub fn liked_album_ids(uid: &str) -> HashSet<String> {
-    without_save(uid, |u| u.map(|u| u.liked_albums.iter().map(|a| a.id.clone()).collect()).unwrap_or_default())
+    without_save(uid, |u| u.map(|u| u.liked_albums.iter().map(|e| e.item().id.clone()).collect()).unwrap_or_default())
 }
 
 pub fn like_playlist(uid: &str, playlist: &Playlist, liked: bool) {
     with_user(uid, |u| {
         let target = format!("{}:{}", playlist.uid, playlist.kind);
+        let pos = u.liked_playlists.iter().position(|p| format!("{}:{}", p.item().uid, p.item().kind) == target);
         if liked {
-            if let Some(pos) = u.liked_playlists.iter().position(|p| format!("{}:{}", p.uid, p.kind) == target) {
-                u.liked_playlists.remove(pos);
-            }
-            u.liked_playlists.insert(0, playlist.clone());
-        } else {
-            u.liked_playlists.retain(|p| format!("{}:{}", p.uid, p.kind) != target);
+            let ts = pos.and_then(|i| Some(u.liked_playlists[i].liked_at())).filter(|v| *v > 0).unwrap_or_else(now_ms);
+            if let Some(i) = pos { u.liked_playlists.remove(i); }
+            u.liked_playlists.insert(0, LikedEntry::new(playlist.clone(), ts));
+        } else if let Some(i) = pos {
+            u.liked_playlists.remove(i);
         }
     });
 }
 
 pub fn liked_playlists(uid: &str) -> Vec<Playlist> {
-    without_save(uid, |u| u.map(|u| u.liked_playlists.clone()).unwrap_or_default())
+    without_save(uid, |u| u.map(|u| u.liked_playlists.iter().map(|e| e.item().clone()).collect()).unwrap_or_default())
 }
 
 pub fn liked_playlist_targets(uid: &str) -> HashSet<String> {
     without_save(uid, |u| {
-        u.map(|u| u.liked_playlists.iter().map(|p| format!("{}:{}", p.uid, p.kind)).collect()).unwrap_or_default()
+        u.map(|u| u.liked_playlists.iter().map(|p| format!("{}:{}", p.item().uid, p.item().kind)).collect()).unwrap_or_default()
     })
 }
 

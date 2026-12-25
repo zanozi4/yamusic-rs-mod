@@ -520,12 +520,21 @@ fn fetch_catalog() -> Option<Catalog> {
 
 fn catalog_cached() -> Option<std::sync::Arc<Catalog>> {
     if !super::client::uncensor_enabled() { return None; }
+    catalog_cached_any(true)
+}
+
+/// Read/fetch catalog. When `fetch` is false, only returns already-cached data.
+fn catalog_cached_any(fetch: bool) -> Option<std::sync::Arc<Catalog>> {
     let now = Instant::now();
     if let Ok(g) = cache().lock() {
         if g.at.is_some_and(|at| now.duration_since(at) < TTL) {
             return Some(g.catalog.clone());
         }
+        if !fetch && g.at.is_some() {
+            return Some(g.catalog.clone());
+        }
     }
+    if !fetch { return None; }
     let fetched = fetch_catalog();
     let mut g = cache().lock().ok()?;
     if let Some(cat) = fetched {
@@ -620,6 +629,13 @@ pub fn has_track_patch(track_id: &str) -> bool {
 
 pub fn is_uncensored_id(track_id: &str) -> bool {
     has_replacement(track_id) || has_track_patch(track_id)
+}
+
+/// Like `is_uncensored_id`, but ignores the FckCensor toggle.
+/// Used for local-library classification so data remains stable when toggle is off.
+pub fn is_deleted_like_track_id(track_id: &str) -> bool {
+    catalog_cached_any(false).is_some_and(|c| c.replacements.contains_key(track_id) || c.tracks.contains_key(track_id))
+        || catalog_cached().is_some_and(|c| c.replacements.contains_key(track_id) || c.tracks.contains_key(track_id))
 }
 
 pub fn is_uncensored_album_id(album_id: &str) -> bool {

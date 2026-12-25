@@ -18,7 +18,7 @@ use covers::Images;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yamusic_core::api::{self, auth, Api, Track};
@@ -29,15 +29,6 @@ use yamusic_core::player::{After, Cmd, ListKind, Player, Repeat, Source, Status}
 slint::include_modules!();
 
 static UI: std::sync::OnceLock<slint::Weak<App>> = std::sync::OnceLock::new();
-static PLUS_WARNED: AtomicBool = AtomicBool::new(false);
-
-/// Предупредить один раз за сессию, если нет подписки Яндекс Плюс.
-pub(crate) fn warn_no_plus(s: &yamusic_core::player::Shared) {
-    if s.status == Status::Ready && !s.has_plus && !PLUS_WARNED.swap(true, Ordering::Relaxed) {
-        toast("Нет активной подписки Яндекс Плюс — сервер отдаёт рекламу вместо треков");
-    }
-}
-
 /// Короткое сообщение над мини-плеером, с любого потока.
 pub fn toast(text: impl Into<String>) {
     let text = text.into();
@@ -169,6 +160,12 @@ fn run() -> Result<(), slint::PlatformError> {
     }
     let cfg = Config::load();
     api::QUALITY.store(cfg.quality, std::sync::atomic::Ordering::Relaxed);
+    api::UNLOCK_PLUS.store(cfg.unlock_plus, Ordering::Relaxed);
+    api::AUTO_LIKE.store(cfg.auto_like, Ordering::Relaxed);
+    api::LRCLIB_LYRICS.store(cfg.lrclib_lyrics, Ordering::Relaxed);
+    api::UNCENSOR.store(cfg.uncensor, Ordering::Relaxed);
+    // Keep uncensor catalog warm so search/collection patches apply even before toggling in-session.
+    yamusic_core::api::uncensor::warm();
     ui.global::<Now>().set_quality(quality_index(cfg.quality));
     if let Some(token) = cfg.token {
         logged_in(&ui, &token, &player);
@@ -234,8 +231,8 @@ fn logged_in(ui: &App, token: &str, player: &Player) {
     ui.global::<Now>().on_download(move || {
         let s = p.state();
         if let Some(t) = s.track.clone() {
-            download::start(a.clone(), std::path::Path::new(""), yamusic_core::data::save::Naming::Plain, vec![t]);
-            warn_no_plus(&s);
+            let cfg = Config::load();
+            download::start(a.clone(), std::path::Path::new(""), yamusic_core::data::save::Naming::Plain, vec![t], cfg.download_flac);
         }
     });
     profile::start(ui, api);
@@ -243,7 +240,6 @@ fn logged_in(ui: &App, token: &str, player: &Player) {
 }
 
 fn logout(ui: &App, player: &Player) {
-    PLUS_WARNED.store(false, Ordering::Relaxed);
     player.send(Cmd::Logout);
     let mut c = Config::load();
     if let Some(token) = c.token.clone() {
@@ -493,9 +489,10 @@ fn sync(ui: &App, player: &Player, wave: &Rc<RefCell<Option<wave_gl::Wave>>>, qu
     now.set_loading(s.loading);
     if s.playing {
         ui.set_started(true);
-        warn_no_plus(&s);
     }
-    now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
+    now.set_liked(s.track.as_ref().is_some_and(|t| {
+        player.is_liked(&t.id) || yamusic_core::api::local_library::is_track_liked(&now::uid(), &t.id)
+    }));
     now.set_progress(if s.duration > 0.0 { s.position / s.duration } else { 0.0 });
     now.set_position_text(now::time(s.position).into());
     if s.duration > 0.0 {
@@ -724,6 +721,7 @@ fn load_icons(mut icon: impl FnMut(&str) -> Option<slint::Image>) -> Icons {
         tab_home: icon("ic_landing_default"),
         tab_concerts: icon("ic_android_concerts_light_theme_default"),
         tab_collection: icon("ic_android_my_music_test_default"),
+        tab_mod: icon("ui_kit_ic_filter_24"),
         chevron_down: icon("ic_arrow_mid_down_24"),
         queue: icon("ui_kit_ic_list_24"),
         share: icon("ic_share_new_24"),

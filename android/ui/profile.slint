@@ -27,6 +27,12 @@ export global Prof {
     in-out property <[float]> eq-gains;
     in property <string> version;
     in property <string> update;
+    in-out property <bool> unlock-plus;
+    in-out property <bool> auto-like;
+    in-out property <bool> lrclib-lyrics;
+    in-out property <bool> uncensor;
+    in-out property <bool> download-flac;
+    in-out property <bool> hide-concerts;
     callback changed();
     callback less-ai-changed();
     callback eq-changed();
@@ -435,8 +441,8 @@ component ProfilePage inherits Rectangle {
             VerticalLayout {
                 MenuRow {
                     icons: root.icons;
-                    title: "Управлять подпиской";
-                    clicked => { Prof.link("plus"); }
+                    title: "Поддержать проект";
+                    clicked => { Prof.link("donate"); }
                 }
                 MenuRow {
                     icons: root.icons;
@@ -488,6 +494,73 @@ component SettingsPage inherits Screen {
             clicked => {
                 Prof.less-ai = !Prof.less-ai;
                 Prof.less-ai-changed();
+            }
+        }
+        Section { text: "Мод"; }
+        SetRow {
+            icons: root.icons;
+            title: "Расширенный режим";
+            text: "Экспериментальное прослушивание: открывает воспроизведение и скачивание треков в высоком качестве, включая FLAC";
+            kind: 1;
+            on: Prof.unlock-plus;
+            clicked => {
+                Prof.unlock-plus = !Prof.unlock-plus;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Автолайк";
+            text: "Ставит «Мне нравится» каждой песне";
+            kind: 1;
+            on: Prof.auto-like;
+            clicked => {
+                Prof.auto-like = !Prof.auto-like;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Тексты песен";
+            text: "Синхронизированный текст из открытой базы LRCLib";
+            kind: 1;
+            on: Prof.lrclib-lyrics;
+            clicked => {
+                Prof.lrclib-lyrics = !Prof.lrclib-lyrics;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "FckCensor";
+            text: "Обходит цензуру и возвращает удалённые треки, альбомы и исполнителей";
+            kind: 1;
+            on: Prof.uncensor;
+            clicked => {
+                Prof.uncensor = !Prof.uncensor;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Скачивать FLAC";
+            text: "Если трек доступен в lossless";
+            kind: 1;
+            on: Prof.download-flac;
+            clicked => {
+                Prof.download-flac = !Prof.download-flac;
+                Prof.changed();
+            }
+        }
+        SetRow {
+            icons: root.icons;
+            title: "Скрыть «Концерты»";
+            text: "Уберёт раздел из меню слева";
+            kind: 1;
+            on: Prof.hide-concerts;
+            clicked => {
+                Prof.hide-concerts = !Prof.hide-concerts;
+                Prof.changed();
             }
         }
         Section { text: "Детский контент"; }
